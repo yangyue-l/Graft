@@ -1,0 +1,236 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// Message 表示对话中的一条消息
+type Message struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+// ToolCall 表示模型发起的一次工具调用请求
+type ToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function ToolCallFunction `json:"function"`
+}
+
+type ToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ChatRequest 是发给模型的请求体
+type ChatRequest struct {
+	Model    string    `json:"model"`
+	Messages []Message `json:"messages"`
+	Tools    []Tool    `json:"tools,omitempty"`
+	Stream   bool      `json:"stream,omitempty"`
+}
+
+// StreamResponse 是 SSE 流式响应的单帧结构
+type StreamResponse struct {
+	Choices []StreamChoice `json:"choices"`
+}
+
+type StreamChoice struct {
+	Delta Delta `json:"delta"`
+}
+
+type Delta struct {
+	Content   string          `json:"content"`
+	ToolCalls []DeltaToolCall `json:"tool_calls"`
+}
+
+type DeltaToolCall struct {
+	Index    int              `json:"index"`
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function ToolCallFunction `json:"function"`
+}
+
+func main() {
+	loadDotEnv(".env")
+
+	apiKey := os.Getenv("GRAFT_API_KEY")
+	if apiKey == "" {
+		fmt.Println("GRAFT_API_KEY 为空，请先在 .env 或环境变量中填写")
+		return
+	}
+
+	tools := getTools()
+	messages := []Message{
+		{Role: "system", Content: "你是 Graft，一个简洁高效的本地编程助手。需要查看文件时请调用工具。"},
+	}
+	sc := bufio.NewScanner(os.Stdin)
+
+	for {
+		fmt.Print("\n你> ")
+		if !sc.Scan() {
+			break
+		}
+		input := strings.TrimSpace(sc.Text())
+		if input == "" {
+			continue
+		}
+		if input == "exit" || input == "quit" {
+			break
+		}
+
+		messages = append(messages, Message{
+			Role:    "user",
+			Content: input,
+		})
+
+		fmt.Print("AI> ")
+		assistantMsg, err := chatStream(apiKey, messages, tools)
+		if err != nil {
+			fmt.Println("\nchatStream 出错:", err)
+			messages = messages[:len(messages)-1]
+			continue
+		}
+		if assistantMsg.Content != "" {
+			fmt.Println()
+		}
+
+		messages = append(messages, assistantMsg)
+
+		if len(assistantMsg.ToolCalls) > 0 {
+			for _, tc := range assistantMsg.ToolCalls {
+				fmt.Printf("\n[调用工具] %s(%s)\n", tc.Function.Name, tc.Function.Arguments)
+
+				var result string
+				if tc.Function.Name == "read_file" {
+					result = readFile(tc.Function.Arguments)
+				} else {
+					result = "未知工具: " + tc.Function.Name
+				}
+
+				messages = append(messages, Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    result,
+				})
+			}
+
+			fmt.Print("AI> ")
+			finalMsg, err := chatStream(apiKey, messages, tools)
+			if err != nil {
+				fmt.Println("\nchatStream 出错:", err)
+				continue
+			}
+			fmt.Println()
+			messages = append(messages, finalMsg)
+		}
+
+	}
+}
+
+// chatStream 流式调用模型，实时输出文本并聚合分片推送的 tool_calls
+func chatStream(apiKey string, messages []Message, tools []Tool) (Message, error) {
+	baseURL := strings.TrimRight(os.Getenv("GRAFT_BASE_URL"), "/")
+	if baseURL == "" {
+		baseURL = "https://api.deepseek.com/v1"
+	}
+	model := os.Getenv("GRAFT_MODEL")
+	if model == "" {
+		model = "deepseek-chat"
+	}
+
+	cr := &ChatRequest{
+		Model:    model,
+		Messages: messages,
+		Tools:    tools,
+		Stream:   true,
+	}
+	bt, err := json.Marshal(cr)
+	if err != nil {
+		return Message{}, fmt.Errorf("序列化请求失败: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", baseURL+"/chat/completions", bytes.NewReader(bt))
+	if err != nil {
+		return Message{}, fmt.Errorf("创建请求失败: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return Message{}, fmt.Errorf("发送请求失败: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return Message{}, fmt.Errorf("状态码错误 %d，响应: %s", resp.StatusCode, string(body))
+	}
+
+	var fullReply strings.Builder
+	var toolCalls []ToolCall
+
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		data := strings.TrimPrefix(line, "data: ")
+		if data == "[DONE]" {
+			break
+		}
+		chunk := StreamResponse{}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+
+		delta := chunk.Choices[0].Delta
+		if delta.Content != "" {
+			fmt.Print(delta.Content)
+			fullReply.WriteString(delta.Content)
+		}
+
+		for _, tc := range delta.ToolCalls {
+			for len(toolCalls) <= tc.Index {
+				toolCalls = append(toolCalls, ToolCall{Type: "function"})
+			}
+			if tc.ID != "" {
+				toolCalls[tc.Index].ID = tc.ID
+			}
+			if tc.Type != "" {
+				toolCalls[tc.Index].Type = tc.Type
+			}
+			if tc.Function.Name != "" {
+				toolCalls[tc.Index].Function.Name += tc.Function.Name
+			}
+			if tc.Function.Arguments != "" {
+				toolCalls[tc.Index].Function.Arguments += tc.Function.Arguments
+			}
+		}
+	}
+	if scanner.Err() != nil {
+		return Message{}, scanner.Err()
+	}
+
+	return Message{
+		Role:      "assistant",
+		Content:   fullReply.String(),
+		ToolCalls: toolCalls,
+	}, nil
+}
