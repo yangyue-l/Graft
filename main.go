@@ -72,7 +72,7 @@ func main() {
 
 	tools := getTools()
 	messages := []Message{
-		{Role: "system", Content: "你是 Graft，一个简洁高效的本地编程助手。需要查看文件时请调用工具。"},
+		{Role: "system", Content: "你是 Graft，一个简洁高效的本地编程助手。需要了解目录或查看文件时请主动调用工具。"},
 	}
 	sc := bufio.NewScanner(os.Stdin)
 
@@ -89,53 +89,54 @@ func main() {
 			break
 		}
 
+		// 记住本轮开始前的历史长度，方便出错时整体回滚
+		prevLen := len(messages)
 		messages = append(messages, Message{
 			Role:    "user",
 			Content: input,
 		})
 
+		var err error
+		messages, err = runAgentTurn(apiKey, messages, tools)
+		if err != nil {
+			fmt.Println("\nAgent 执行出错:", err)
+			messages = messages[:prevLen]
+		}
+	}
+}
+
+// runAgentTurn 执行一轮完整的 Agent Loop：不断调用模型 -> 执行工具 -> 喂回结果，直到模型不再调用工具或达到最大步数
+func runAgentTurn(apiKey string, messages []Message, tools []Tool) ([]Message, error) {
+	const maxSteps = 10
+
+	for step := 0; step < maxSteps; step++ {
 		fmt.Print("AI> ")
 		assistantMsg, err := chatStream(apiKey, messages, tools)
 		if err != nil {
-			fmt.Println("\nchatStream 出错:", err)
-			messages = messages[:len(messages)-1]
-			continue
+			return messages, err
 		}
 		if assistantMsg.Content != "" {
 			fmt.Println()
 		}
-
 		messages = append(messages, assistantMsg)
 
-		if len(assistantMsg.ToolCalls) > 0 {
-			for _, tc := range assistantMsg.ToolCalls {
-				fmt.Printf("\n[调用工具] %s(%s)\n", tc.Function.Name, tc.Function.Arguments)
-
-				var result string
-				if tc.Function.Name == "read_file" {
-					result = readFile(tc.Function.Arguments)
-				} else {
-					result = "未知工具: " + tc.Function.Name
-				}
-
-				messages = append(messages, Message{
-					Role:       "tool",
-					ToolCallID: tc.ID,
-					Content:    result,
-				})
-			}
-
-			fmt.Print("AI> ")
-			finalMsg, err := chatStream(apiKey, messages, tools)
-			if err != nil {
-				fmt.Println("\nchatStream 出错:", err)
-				continue
-			}
-			fmt.Println()
-			messages = append(messages, finalMsg)
+		if len(assistantMsg.ToolCalls) == 0 {
+			return messages, nil
 		}
 
+		for _, tc := range assistantMsg.ToolCalls {
+			fmt.Printf("\n[调用工具] %s(%s)\n", tc.Function.Name, tc.Function.Arguments)
+			result := runTool(tc.Function.Name, tc.Function.Arguments)
+			messages = append(messages, Message{
+				Role:       "tool",
+				ToolCallID: tc.ID,
+				Content:    result,
+			})
+		}
 	}
+
+	fmt.Println("\n[提示] 达到最大步数限制，已停止")
+	return messages, nil
 }
 
 // chatStream 流式调用模型，实时输出文本并聚合分片推送的 tool_calls
