@@ -1,0 +1,204 @@
+package tools
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ReadFileTool 读取本地文件
+type ReadFileTool struct{}
+
+func (ReadFileTool) Name() string        { return "read_file" }
+func (ReadFileTool) NeedsConfirm() bool  { return false }
+func (ReadFileTool) Description() string { return "读取本地文件的完整内容。当用户询问某个文件内容或需要查看代码时使用。" }
+func (ReadFileTool) Parameters() any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"path": map[string]any{
+				"type":        "string",
+				"description": "要读取的文件路径，例如 go.mod 或 cmd/graft/main.go",
+			},
+		},
+		"required": []string{"path"},
+	}
+}
+
+func (ReadFileTool) Execute(argsJSON string) string {
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return fmt.Sprintf("参数解析失败: %v", err)
+	}
+	path, err := safePath(args.Path)
+	if err != nil {
+		return err.Error()
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Sprintf("读取文件失败: %v", err)
+	}
+	return string(data)
+}
+
+// ListDirTool 列出指定目录内容
+type ListDirTool struct{}
+
+func (ListDirTool) Name() string        { return "list_dir" }
+func (ListDirTool) NeedsConfirm() bool  { return false }
+func (ListDirTool) Description() string { return "列出指定目录下的文件和子目录。当需要了解项目结构或查找文件时使用。" }
+func (ListDirTool) Parameters() any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"path": map[string]any{
+				"type":        "string",
+				"description": "目录路径，默认为当前目录 '.'",
+			},
+		},
+	}
+}
+
+func (ListDirTool) Execute(argsJSON string) string {
+	var args struct {
+		Path string `json:"path"`
+	}
+	if strings.TrimSpace(argsJSON) != "" {
+		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+			return fmt.Sprintf("解析路径参数失败: %v", err)
+		}
+	}
+	path, err := safePath(args.Path)
+	if err != nil {
+		return err.Error()
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Sprintf("读取目录失败: %v", err)
+	}
+
+	var sb strings.Builder
+	for _, entry := range entries {
+		name := entry.Name()
+		if isIgnoredDir(name) {
+			continue
+		}
+		sb.WriteString(name)
+		if entry.IsDir() {
+			sb.WriteString("/")
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// WriteFileTool 新建或覆盖写入文件
+type WriteFileTool struct{}
+
+func (WriteFileTool) Name() string        { return "write_file" }
+func (WriteFileTool) NeedsConfirm() bool  { return true }
+func (WriteFileTool) Description() string { return "创建新文件或覆盖写入已有文件的完整内容。适合新建文件。" }
+func (WriteFileTool) Parameters() any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"path": map[string]any{
+				"type":        "string",
+				"description": "文件路径，例如 hello.txt 或 notes/demo.go",
+			},
+			"content": map[string]any{
+				"type":        "string",
+				"description": "要写入的完整文件内容",
+			},
+		},
+		"required": []string{"path", "content"},
+	}
+}
+
+func (WriteFileTool) Execute(argsJSON string) string {
+	var args struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return fmt.Sprintf("参数解析失败: %v", err)
+	}
+	path, err := safePath(args.Path)
+	if err != nil {
+		return err.Error()
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Sprintf("创建父目录失败: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(args.Content), 0644); err != nil {
+		return fmt.Sprintf("写入文件失败: %v", err)
+	}
+	return fmt.Sprintf("已成功写入文件: %s", args.Path)
+}
+
+// EditFileTool 精确替换文件中的唯一片段
+type EditFileTool struct{}
+
+func (EditFileTool) Name() string        { return "edit_file" }
+func (EditFileTool) NeedsConfirm() bool  { return true }
+func (EditFileTool) Description() string { return "精确替换文件中的某一段文本。修改已有代码时优先使用此工具，old_text 必须在文件中唯一匹配。" }
+func (EditFileTool) Parameters() any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"path": map[string]any{
+				"type":        "string",
+				"description": "要修改的文件路径",
+			},
+			"old_text": map[string]any{
+				"type":        "string",
+				"description": "文件中原有的精确代码片段（需包含足够上下文以保证唯一）",
+			},
+			"new_text": map[string]any{
+				"type":        "string",
+				"description": "替换后的新代码片段",
+			},
+		},
+		"required": []string{"path", "old_text", "new_text"},
+	}
+}
+
+func (EditFileTool) Execute(argsJSON string) string {
+	var args struct {
+		Path    string `json:"path"`
+		OldText string `json:"old_text"`
+		NewText string `json:"new_text"`
+	}
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return fmt.Sprintf("参数解析失败: %v", err)
+	}
+	if args.OldText == "" {
+		return "old_text 不能为空"
+	}
+	path, err := safePath(args.Path)
+	if err != nil {
+		return err.Error()
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Sprintf("读取文件失败: %v", err)
+	}
+	content := string(data)
+	count := strings.Count(content, args.OldText)
+	if count == 0 {
+		return "未找到匹配的 old_text，请先 read_file 确认文件最新内容"
+	}
+	if count > 1 {
+		return fmt.Sprintf("old_text 匹配到了 %d 处，请提供更多上下文使其唯一", count)
+	}
+	newContent := strings.Replace(content, args.OldText, args.NewText, 1)
+	if err := os.WriteFile(path, []byte(newContent), 0644); err != nil {
+		return fmt.Sprintf("写入文件失败: %v", err)
+	}
+	return fmt.Sprintf("已成功修改文件: %s", args.Path)
+}
