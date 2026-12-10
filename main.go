@@ -72,7 +72,7 @@ func main() {
 
 	tools := getTools()
 	messages := []Message{
-		{Role: "system", Content: "你是 Graft，一个简洁高效的本地编程助手。需要了解目录或查看文件时请主动调用工具。"},
+		{Role: "system", Content: "你是 Graft，一个简洁高效的本地编程助手。需要了解目录、查看或修改文件、运行命令时请主动调用工具。"},
 	}
 	sc := bufio.NewScanner(os.Stdin)
 
@@ -97,7 +97,7 @@ func main() {
 		})
 
 		var err error
-		messages, err = runAgentTurn(apiKey, messages, tools)
+		messages, err = runAgentTurn(apiKey, messages, tools, sc)
 		if err != nil {
 			fmt.Println("\nAgent 执行出错:", err)
 			messages = messages[:prevLen]
@@ -106,7 +106,7 @@ func main() {
 }
 
 // runAgentTurn 执行一轮完整的 Agent Loop：不断调用模型 -> 执行工具 -> 喂回结果，直到模型不再调用工具或达到最大步数
-func runAgentTurn(apiKey string, messages []Message, tools []Tool) ([]Message, error) {
+func runAgentTurn(apiKey string, messages []Message, tools []Tool, sc *bufio.Scanner) ([]Message, error) {
 	const maxSteps = 10
 
 	for step := 0; step < maxSteps; step++ {
@@ -126,7 +126,21 @@ func runAgentTurn(apiKey string, messages []Message, tools []Tool) ([]Message, e
 
 		for _, tc := range assistantMsg.ToolCalls {
 			fmt.Printf("\n[调用工具] %s(%s)\n", tc.Function.Name, tc.Function.Arguments)
-			result := runTool(tc.Function.Name, tc.Function.Arguments)
+
+			var result string
+			if needsConfirm(tc.Function.Name) {
+				fmt.Print("允许执行吗？[y/N]: ")
+				sc.Scan()
+				answer := strings.ToLower(strings.TrimSpace(sc.Text()))
+				if answer != "y" && answer != "yes" {
+					result = "用户拒绝了本次操作"
+				} else {
+					result = runTool(tc.Function.Name, tc.Function.Arguments)
+				}
+			} else {
+				result = runTool(tc.Function.Name, tc.Function.Arguments)
+			}
+
 			messages = append(messages, Message{
 				Role:       "tool",
 				ToolCallID: tc.ID,
