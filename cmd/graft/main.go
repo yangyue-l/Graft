@@ -35,6 +35,17 @@ func main() {
 		if input == "exit" || input == "quit" {
 			break
 		}
+		if input == "/compact" {
+			if err := ag.Compact(); err != nil {
+				console.PrintError(err)
+			}
+			continue
+		}
+		if input == "/usage" {
+			console.PrintUsage(llm.Usage{}, ag.TotalUsage())
+			continue
+		}
+
 		if err := ag.RunTurn(input); err != nil {
 			console.PrintError(err)
 		}

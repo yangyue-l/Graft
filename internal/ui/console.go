@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"Graft/internal/llm"
 )
 
 // UI 定义交互层接口，后续可无缝替换为 TUI（bubbletea）或无头模式
@@ -17,6 +19,7 @@ type UI interface {
 	Confirm(prompt string) bool
 	PrintInfo(msg string)
 	PrintError(err error)
+	PrintUsage(turnUsage, totalUsage llm.Usage)
 }
 
 // Console 是基于标准输入输出的终端交互实现
@@ -69,4 +72,21 @@ func (c *Console) PrintInfo(msg string) {
 
 func (c *Console) PrintError(err error) {
 	fmt.Println("\nAgent 执行出错:", err)
+}
+
+func (c *Console) PrintUsage(turnUsage, totalUsage llm.Usage) {
+	if turnUsage.TotalTokens == 0 {
+		fmt.Printf("[Usage] 累计: in=%d (cache=%d) out=%d total=%d\n",
+			totalUsage.PromptTokens, totalUsage.CachedTokens(), totalUsage.CompletionTokens, totalUsage.TotalTokens)
+		return
+	}
+	if turnUsage.PromptTokens == 0 {
+		fmt.Printf("[Usage] 本轮: in=0 out=%d | 累计: total=%d\n",
+			turnUsage.CompletionTokens, totalUsage.TotalTokens)
+		return
+	}
+	cached := turnUsage.CachedTokens()
+	hitRate := cached * 100 / turnUsage.PromptTokens
+	fmt.Printf("[Usage] 本轮: in=%d (cache=%d, %d%%) out=%d | 累计: total=%d\n",
+		turnUsage.PromptTokens, cached, hitRate, turnUsage.CompletionTokens, totalUsage.TotalTokens)
 }
