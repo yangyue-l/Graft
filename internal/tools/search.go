@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -32,7 +33,7 @@ func (GlobTool) Parameters() any {
 	}
 }
 
-func (GlobTool) Execute(argsJSON string) string {
+func (GlobTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Pattern string `json:"pattern"`
 		Path    string `json:"path"`
@@ -52,6 +53,9 @@ func (GlobTool) Execute(argsJSON string) string {
 	const maxMatches = 100
 
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if path == root {
 				return err
@@ -111,7 +115,7 @@ func (GrepTool) Parameters() any {
 	}
 }
 
-func (GrepTool) Execute(argsJSON string) string {
+func (GrepTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Query string `json:"query"`
 		Path  string `json:"path"`
@@ -131,6 +135,9 @@ func (GrepTool) Execute(argsJSON string) string {
 	const maxMatches = 50
 
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if path == root {
 				return err

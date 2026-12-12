@@ -1,6 +1,10 @@
 package tools
 
-import "Graft/internal/llm"
+import (
+	"context"
+
+	"Graft/internal/llm"
+)
 
 // Tool 定义单个工具必须实现的统一接口
 type Tool interface {
@@ -8,7 +12,7 @@ type Tool interface {
 	Description() string
 	Parameters() any
 	NeedsConfirm() bool
-	Execute(argsJSON string) string
+	Execute(ctx context.Context, argsJSON string) string
 }
 
 // Registry 负责管理所有已注册的工具，替代原来硬编码的 switch 分发
@@ -72,11 +76,11 @@ func (r *Registry) NeedsConfirm(name string) bool {
 }
 
 // Execute 根据工具名分发执行，并统一对超长输出做截断保护
-func (r *Registry) Execute(name, argsJSON string) string {
+func (r *Registry) Execute(ctx context.Context, name, argsJSON string) string {
 	t, exist := r.tools[name]
 	if !exist {
 		return "未知工具: " + name
 	}
-	result := t.Execute(argsJSON)
+	result := t.Execute(ctx, argsJSON)
 	return truncateOutput(result, 12000)
 }

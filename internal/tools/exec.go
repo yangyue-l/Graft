@@ -12,9 +12,11 @@ import (
 // RunCommandTool 在本地终端执行 shell 命令（带 30 秒超时保护）
 type RunCommandTool struct{}
 
-func (RunCommandTool) Name() string        { return "run_command" }
-func (RunCommandTool) NeedsConfirm() bool  { return true }
-func (RunCommandTool) Description() string { return "在本地终端执行一条 shell 命令（如 go test、go build、git status 等），返回标准输出和错误输出。" }
+func (RunCommandTool) Name() string       { return "run_command" }
+func (RunCommandTool) NeedsConfirm() bool { return true }
+func (RunCommandTool) Description() string {
+	return "在本地终端执行一条 shell 命令（如 go test、go build、git status 等），返回标准输出和错误输出。"
+}
 func (RunCommandTool) Parameters() any {
 	return map[string]any{
 		"type": "object",
@@ -28,16 +30,16 @@ func (RunCommandTool) Parameters() any {
 	}
 }
 
-func (RunCommandTool) Execute(argsJSON string) string {
+func (RunCommandTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Command string `json:"command"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return fmt.Sprintf("参数解析失败: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-Command", args.Command)
+	cmd := exec.CommandContext(cmdCtx, "powershell", "-NoProfile", "-Command", args.Command)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Sprintf("命令执行失败: %v\n输出:\n%s", err, string(output))

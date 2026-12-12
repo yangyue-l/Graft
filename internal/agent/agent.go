@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"context"
+
 	"Graft/internal/llm"
 	"Graft/internal/tools"
 	"Graft/internal/ui"
@@ -43,11 +45,11 @@ func (a *Agent) TotalUsage() llm.Usage {
 	return a.totalUsage
 }
 
-// RunTurn 处理用户输入并跑完一整轮 Agent Loop，出错时自动回滚本轮消息历史
-func (a *Agent) RunTurn(userInput string) error {
+// RunTurn 处理用户输入并跑完一整轮 Agent Loop，出错或取消时自动回滚本轮消息历史
+func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 	if a.compactThreshold > 0 && a.lastPromptTokens >= a.compactThreshold {
 		a.ui.PrintInfo("[Compact] 上下文 Token 达到阈值，正在自动压缩历史...")
-		if err := a.Compact(); err != nil {
+		if err := a.Compact(ctx); err != nil {
 			a.ui.PrintError(err)
 		}
 	}
@@ -59,8 +61,13 @@ func (a *Agent) RunTurn(userInput string) error {
 	var turnUsage llm.Usage
 
 	for step := 0; step < a.maxSteps; step++ {
+		if ctx.Err() != nil {
+			a.messages = a.messages[:prevLen]
+			return ctx.Err()
+		}
+
 		a.ui.PrintAssistantPrefix()
-		assistantMsg, usage, err := a.llm.ChatStream(a.messages, schemas, a.ui.PrintText)
+		assistantMsg, usage, err := a.llm.ChatStream(ctx, a.messages, schemas, a.ui.PrintText)
 		if err != nil {
 			a.messages = a.messages[:prevLen]
 			return err
@@ -89,7 +96,7 @@ func (a *Agent) RunTurn(userInput string) error {
 			if a.tools.NeedsConfirm(tc.Function.Name) && !a.ui.Confirm("允许执行吗？[y/N]: ") {
 				result = "用户拒绝了本次操作"
 			} else {
-				result = a.tools.Execute(tc.Function.Name, tc.Function.Arguments)
+				result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
 			}
 
 			a.messages = append(a.messages, llm.Message{
@@ -97,6 +104,11 @@ func (a *Agent) RunTurn(userInput string) error {
 				ToolCallID: tc.ID,
 				Content:    result,
 			})
+		}
+
+		if ctx.Err() != nil {
+			a.messages = a.messages[:prevLen]
+			return ctx.Err()
 		}
 	}
 

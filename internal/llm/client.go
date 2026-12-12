@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 
 // Provider 定义大模型流式对话接口，方便未来切换厂商或做单元测试 Mock
 type Provider interface {
-	ChatStream(messages []Message, tools []Tool, onText func(string)) (Message, Usage, error)
+	ChatStream(ctx context.Context, messages []Message, tools []Tool, onText func(string)) (Message, Usage, error)
 }
 
 // OpenAIClient 是兼容 OpenAI Chat Completions 协议的客户端实现
@@ -42,7 +43,7 @@ func NewOpenAIClient(apiKey, baseURL, model string) *OpenAIClient {
 }
 
 // ChatStream 流式调用模型，通过 onText 回调吐出文本片段，并聚合分片推送的 tool_calls 与 usage
-func (c *OpenAIClient) ChatStream(messages []Message, tools []Tool, onText func(string)) (Message, Usage, error) {
+func (c *OpenAIClient) ChatStream(ctx context.Context, messages []Message, tools []Tool, onText func(string)) (Message, Usage, error) {
 	cr := &ChatRequest{
 		Model:         c.Model,
 		Messages:      messages,
@@ -55,7 +56,7 @@ func (c *OpenAIClient) ChatStream(messages []Message, tools []Tool, onText func(
 		return Message{}, Usage{}, fmt.Errorf("序列化请求失败: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", c.BaseURL+"/chat/completions", bytes.NewReader(bt))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.BaseURL+"/chat/completions", bytes.NewReader(bt))
 	if err != nil {
 		return Message{}, Usage{}, fmt.Errorf("创建请求失败: %w", err)
 	}

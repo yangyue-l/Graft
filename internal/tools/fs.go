@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,7 +28,7 @@ func (ReadFileTool) Parameters() any {
 	}
 }
 
-func (ReadFileTool) Execute(argsJSON string) string {
+func (ReadFileTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Path string `json:"path"`
 	}
@@ -63,7 +64,7 @@ func (ListDirTool) Parameters() any {
 	}
 }
 
-func (ListDirTool) Execute(argsJSON string) string {
+func (ListDirTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Path string `json:"path"`
 	}
@@ -119,7 +120,7 @@ func (WriteFileTool) Parameters() any {
 	}
 }
 
-func (WriteFileTool) Execute(argsJSON string) string {
+func (WriteFileTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
@@ -168,7 +169,7 @@ func (EditFileTool) Parameters() any {
 	}
 }
 
-func (EditFileTool) Execute(argsJSON string) string {
+func (EditFileTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Path    string `json:"path"`
 		OldText string `json:"old_text"`

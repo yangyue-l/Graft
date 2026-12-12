@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -46,7 +47,7 @@ func addUsage(dst *llm.Usage, src llm.Usage) {
 }
 
 // Compact 将除 System Prompt 之外的历史对话压缩为一条摘要消息，释放上下文空间
-func (a *Agent) Compact() error {
+func (a *Agent) Compact(ctx context.Context) error {
 	if len(a.messages) <= 2 {
 		a.ui.PrintInfo("[Compact] 当前历史较短，无需压缩")
 		return nil
@@ -65,7 +66,7 @@ func (a *Agent) Compact() error {
 	compactMsgs := []llm.Message{
 		{Role: "user", Content: sb.String() + "\n---\n" + compactPrompt},
 	}
-	summaryMsg, usage, err := a.llm.ChatStream(compactMsgs, nil, nil)
+	summaryMsg, usage, err := a.llm.ChatStream(ctx, compactMsgs, nil, nil)
 	if err != nil {
 		return fmt.Errorf("压缩历史对话失败: %w", err)
 	}
