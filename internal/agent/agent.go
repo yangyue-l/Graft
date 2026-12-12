@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 
 	"Graft/internal/llm"
 	"Graft/internal/tools"
@@ -89,22 +90,8 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 			return nil
 		}
 
-		for _, tc := range assistantMsg.ToolCalls {
-			a.ui.PrintToolCall(tc.Function.Name, tc.Function.Arguments)
-
-			var result string
-			if a.tools.NeedsConfirm(tc.Function.Name) && !a.ui.Confirm("允许执行吗？[y/N]: ") {
-				result = "用户拒绝了本次操作"
-			} else {
-				result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
-			}
-
-			a.messages = append(a.messages, llm.Message{
-				Role:       "tool",
-				ToolCallID: tc.ID,
-				Content:    result,
-			})
-		}
+		toolMsgs := a.executeToolCalls(ctx, assistantMsg.ToolCalls)
+		a.messages = append(a.messages, toolMsgs...)
 
 		if ctx.Err() != nil {
 			a.messages = a.messages[:prevLen]
@@ -114,4 +101,62 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 
 	a.ui.PrintInfo("\n[提示] 达到最大步数限制，已停止")
 	return nil
+}
+
+// allReadOnly 判断本批工具调用是否全部为无需人工确认的只读工具。
+func (a *Agent) allReadOnly(calls []llm.ToolCall) bool {
+	for _, tc := range calls {
+		if a.tools.NeedsConfirm(tc.Function.Name) {
+			return false
+		}
+	}
+	return true
+}
+
+// executeToolCalls 执行模型单步返回的一批工具调用，并按原始顺序返回对应的 tool 消息列表。
+// 当存在多个纯只读工具调用时使用 goroutine + sync.WaitGroup 并发执行，否则按顺序串行执行。
+func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []llm.Message {
+	msgs := make([]llm.Message, len(calls))
+
+	if len(calls) > 1 && a.allReadOnly(calls) {
+		// 先在主协程按顺序打印所有工具调用信息，避免多个 goroutine 同时打印导致终端输出错乱
+		for _, tc := range calls {
+			a.ui.PrintToolCall(tc.Function.Name, tc.Function.Arguments)
+		}
+
+		var wg sync.WaitGroup
+		for i, tc := range calls {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				result := a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+				msgs[i] = llm.Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    result,
+				}
+			}()
+		}
+		wg.Wait()
+		return msgs
+	}
+
+	// 串行路径：单工具调用，或包含需要人工确认的高危工具
+	for i, tc := range calls {
+		a.ui.PrintToolCall(tc.Function.Name, tc.Function.Arguments)
+
+		var result string
+		if a.tools.NeedsConfirm(tc.Function.Name) && !a.ui.Confirm("允许执行吗？[y/N]: ") {
+			result = "用户拒绝了本次操作"
+		} else {
+			result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+		}
+
+		msgs[i] = llm.Message{
+			Role:       "tool",
+			ToolCallID: tc.ID,
+			Content:    result,
+		}
+	}
+	return msgs
 }
