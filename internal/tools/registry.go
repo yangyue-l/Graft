@@ -75,6 +75,16 @@ func (r *Registry) NeedsConfirm(name string) bool {
 	return false
 }
 
+// Preview 生成指定工具执行前的变更预览；如果工具不存在或未实现 Previewer 接口，返回空字符串。
+func (r *Registry) Preview(name, argsJSON string) string {
+	t := r.tools[name]
+	p, ok := t.(Previewer)
+	if ok {
+		return p.Preview(argsJSON)
+	}
+	return ""
+}
+
 // Execute 根据工具名分发执行，并统一对超长输出做截断保护
 func (r *Registry) Execute(ctx context.Context, name, argsJSON string) string {
 	t, exist := r.tools[name]

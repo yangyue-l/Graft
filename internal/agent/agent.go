@@ -146,8 +146,16 @@ func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []ll
 		a.ui.PrintToolCall(tc.Function.Name, tc.Function.Arguments)
 
 		var result string
-		if a.tools.NeedsConfirm(tc.Function.Name) && !a.ui.Confirm("允许执行吗？[y/N]: ") {
-			result = "用户拒绝了本次操作"
+		if a.tools.NeedsConfirm(tc.Function.Name) {
+			diff := a.tools.Preview(tc.Function.Name, tc.Function.Arguments)
+			if diff != "" {
+				a.ui.PrintInfo(diff)
+			}
+			if !a.ui.Confirm("允许执行吗？[y/N]: ") {
+				result = "用户拒绝了本次操作"
+			} else {
+				result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+			}
 		} else {
 			result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
 		}
