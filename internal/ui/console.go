@@ -9,6 +9,15 @@ import (
 	"Graft/internal/llm"
 )
 
+// ConfirmResult 表示用户在人工确认提示中的选择结果。
+type ConfirmResult int
+
+const (
+	ConfirmDeny   ConfirmResult = iota // 拒绝本次操作（默认，包括直接回车或输入 n）
+	ConfirmAllow                       // 仅允许本次操作（y / yes）
+	ConfirmAlways                      // 允许本次，并在当前会话内自动放行该工具（a / always）
+)
+
 // UI 定义交互层接口，后续可无缝替换为 TUI（bubbletea）或无头模式
 type UI interface {
 	ReadInput() (string, bool)
@@ -16,7 +25,7 @@ type UI interface {
 	PrintText(s string)
 	PrintNewline()
 	PrintToolCall(name, args string)
-	Confirm(prompt string) bool
+	Confirm(prompt string) ConfirmResult
 	PrintInfo(msg string)
 	PrintError(err error)
 	PrintUsage(turnUsage, totalUsage llm.Usage)
@@ -57,13 +66,21 @@ func (c *Console) PrintToolCall(name, args string) {
 	fmt.Printf("\n[调用工具] %s(%s)\n", name, args)
 }
 
-func (c *Console) Confirm(prompt string) bool {
+// Confirm 向用户展示确认提示并解析 [y/N/a] 输入。
+func (c *Console) Confirm(prompt string) ConfirmResult {
 	fmt.Print(prompt)
 	if !c.sc.Scan() {
-		return false
+		return ConfirmDeny
 	}
 	answer := strings.ToLower(strings.TrimSpace(c.sc.Text()))
-	return answer == "y" || answer == "yes"
+	switch answer {
+	case "y", "yes":
+		return ConfirmAllow
+	case "a", "always":
+		return ConfirmAlways
+	default:
+		return ConfirmDeny
+	}
 }
 
 func (c *Console) PrintInfo(msg string) {

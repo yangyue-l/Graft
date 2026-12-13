@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"Graft/internal/llm"
@@ -25,6 +26,7 @@ type Agent struct {
 	totalUsage       llm.Usage
 	lastPromptTokens int
 	compactThreshold int
+	autoApprove      map[string]bool // 当前会话内用户选择 "a" 自动放行的工具名
 }
 
 // New 创建一个新的 Agent 实例
@@ -38,6 +40,7 @@ func New(provider llm.Provider, registry *tools.Registry, u ui.UI) *Agent {
 		},
 		maxSteps:         10,
 		compactThreshold: defaultCompactThreshold,
+		autoApprove:      make(map[string]bool),
 	}
 }
 
@@ -146,16 +149,8 @@ func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []ll
 		a.ui.PrintToolCall(tc.Function.Name, tc.Function.Arguments)
 
 		var result string
-		if a.tools.NeedsConfirm(tc.Function.Name) {
-			diff := a.tools.Preview(tc.Function.Name, tc.Function.Arguments)
-			if diff != "" {
-				a.ui.PrintInfo(diff)
-			}
-			if !a.ui.Confirm("允许执行吗？[y/N]: ") {
-				result = "用户拒绝了本次操作"
-			} else {
-				result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
-			}
+		if a.tools.NeedsConfirm(tc.Function.Name) && !a.confirmTool(tc) {
+			result = "用户拒绝了本次操作"
 		} else {
 			result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
 		}
@@ -167,4 +162,27 @@ func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []ll
 		}
 	}
 	return msgs
+}
+
+// confirmTool 负责对需要确认的高危工具执行“预览 Diff -> 检查会话自动授权 -> 交互式 [y/N/a] 确认”。
+func (a *Agent) confirmTool(tc llm.ToolCall) bool {
+	if diff := a.tools.Preview(tc.Function.Name, tc.Function.Arguments); diff != "" {
+		a.ui.PrintInfo(diff)
+	}
+
+	if a.autoApprove[tc.Function.Name] {
+		a.ui.PrintInfo(fmt.Sprintf("[自动授权] 已自动允许执行 %s", tc.Function.Name))
+		return true
+	}
+
+	switch a.ui.Confirm("允许执行吗？[y/N/a] (a=本次会话自动允许此类工具): ") {
+	case ui.ConfirmAllow:
+		return true
+	case ui.ConfirmAlways:
+		a.autoApprove[tc.Function.Name] = true
+		a.ui.PrintInfo(fmt.Sprintf("[自动授权] 本次会话将自动允许 %s", tc.Function.Name))
+		return true
+	default:
+		return false
+	}
 }

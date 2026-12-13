@@ -8,6 +8,7 @@ import (
 
 	"Graft/internal/llm"
 	"Graft/internal/tools"
+	"Graft/internal/ui"
 )
 
 // mockReply 表示 mockProvider 单次调用的预设返回值
@@ -45,7 +46,7 @@ func (m *mockProvider) ChatStream(ctx context.Context, messages []llm.Message, _
 
 // mockUI 实现 ui.UI 接口的静默测试替身，避免单测读写终端或刷屏
 type mockUI struct {
-	confirmResult bool
+	confirmResult ui.ConfirmResult
 }
 
 func (m *mockUI) ReadInput() (string, bool)               { return "", false }
@@ -53,7 +54,7 @@ func (m *mockUI) PrintAssistantPrefix()                   {}
 func (m *mockUI) PrintText(string)                        {}
 func (m *mockUI) PrintNewline()                           {}
 func (m *mockUI) PrintToolCall(string, string)            {}
-func (m *mockUI) Confirm(string) bool                     { return m.confirmResult }
+func (m *mockUI) Confirm(string) ui.ConfirmResult         { return m.confirmResult }
 func (m *mockUI) PrintInfo(string)                        {}
 func (m *mockUI) PrintError(error)                        {}
 func (m *mockUI) PrintUsage(llm.Usage, llm.Usage)         {}
