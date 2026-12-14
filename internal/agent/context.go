@@ -72,12 +72,19 @@ func (a *Agent) Compact(ctx context.Context) error {
 	}
 
 	addUsage(&a.totalUsage, usage)
+	a.persistUsage(usage)
 	before := len(a.messages)
 	a.messages = []llm.Message{
 		a.messages[0],
 		{Role: "user", Content: "[历史对话摘要]\n" + summaryMsg.Content},
 	}
 	a.lastPromptTokens = 0
+
+	if a.store != nil && a.sessionID != "" {
+		if err := a.store.ReplaceActiveMessages(a.sessionID, a.messages); err != nil {
+			a.ui.PrintError(fmt.Errorf("同步软压缩历史失败: %w", err))
+		}
+	}
 
 	a.ui.PrintInfo(fmt.Sprintf("[Compact] 已将 %d 条历史消息压缩为摘要（当前 %d 条）", before, len(a.messages)))
 	return nil

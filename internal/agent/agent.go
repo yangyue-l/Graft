@@ -3,9 +3,12 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
+	"time"
 
 	"Graft/internal/llm"
+	"Graft/internal/store"
 	"Graft/internal/tools"
 	"Graft/internal/ui"
 )
@@ -13,6 +16,8 @@ import (
 const (
 	defaultSystemPrompt     = "你是 Graft，一个简洁高效的本地编程助手。需要了解目录、查看或修改文件、运行命令时请主动调用工具。"
 	defaultCompactThreshold = 60000 // 当单次请求 prompt_tokens 达到该阈值时自动触发 Compaction
+	maxTitleRunes           = 40    // 会话标题最大字符数（取首条用户提问前 40 字）
+	maxTracePreviewRunes    = 200   // 工具调用 Trace 结果摘要最大字符数
 )
 
 // Agent 负责编排“模型推理 -> 工具调用 -> 人工确认 -> 喂回结果”的主循环
@@ -27,6 +32,8 @@ type Agent struct {
 	lastPromptTokens int
 	compactThreshold int
 	autoApprove      map[string]bool // 当前会话内用户选择 "a" 自动放行的工具名
+	store            *store.Store    // 可选持久化存储；为 nil 时纯内存运行（兼容单测）
+	sessionID        string          // 当前绑定的会话 ID
 }
 
 // New 创建一个新的 Agent 实例
@@ -47,6 +54,40 @@ func New(provider llm.Provider, registry *tools.Registry, u ui.UI) *Agent {
 // TotalUsage 返回当前会话累计的 Token 消耗
 func (a *Agent) TotalUsage() llm.Usage {
 	return a.totalUsage
+}
+
+// SetStore 为新会话绑定持久化存储，并将初始 System Prompt 写入数据库。
+func (a *Agent) SetStore(s *store.Store, sessionID string) {
+	a.store = s
+	a.sessionID = sessionID
+	if len(a.messages) > 0 {
+		a.persistMessage(a.messages[0])
+	}
+}
+
+// RestoreSession 从持久化存储中恢复指定 ID 的历史会话（活跃消息与累计 Token 账单）。
+func (a *Agent) RestoreSession(s *store.Store, sessionID string) error {
+	summary, err := s.GetSession(sessionID)
+	if err != nil {
+		return fmt.Errorf("查询会话失败: %w", err)
+	}
+	msgs, err := s.LoadActiveMessages(sessionID)
+	if err != nil {
+		return fmt.Errorf("加载活跃历史消息失败: %w", err)
+	}
+
+	a.store = s
+	a.sessionID = sessionID
+	if len(msgs) > 0 {
+		a.messages = msgs
+	}
+	a.totalUsage = llm.Usage{
+		PromptTokens:         summary.PromptTokens,
+		CompletionTokens:     summary.CompletionTokens,
+		TotalTokens:          summary.TotalTokens,
+		PromptCacheHitTokens: summary.CachedTokens,
+	}
+	return nil
 }
 
 // Undo 回滚最近一轮 Agent 对本地文件的全部修改，返回回滚摘要列表。
@@ -91,6 +132,7 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 
 		addUsage(&turnUsage, usage)
 		addUsage(&a.totalUsage, usage)
+		a.persistUsage(usage)
 		if usage.PromptTokens > 0 {
 			a.lastPromptTokens = usage.PromptTokens
 		}
@@ -101,6 +143,7 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 		a.messages = append(a.messages, assistantMsg)
 
 		if len(assistantMsg.ToolCalls) == 0 {
+			a.persistTurnMessages(a.messages[prevLen:], userInput)
 			a.ui.PrintUsage(turnUsage, a.totalUsage)
 			return nil
 		}
@@ -114,6 +157,7 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 		}
 	}
 
+	a.persistTurnMessages(a.messages[prevLen:], userInput)
 	a.ui.PrintInfo("\n[提示] 达到最大步数限制，已停止")
 	return nil
 }
@@ -144,7 +188,7 @@ func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []ll
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				result := a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+				result := a.executeAndTrace(ctx, tc)
 				msgs[i] = llm.Message{
 					Role:       "tool",
 					ToolCallID: tc.ID,
@@ -163,8 +207,9 @@ func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []ll
 		var result string
 		if a.tools.NeedsConfirm(tc.Function.Name) && !a.confirmTool(tc) {
 			result = "用户拒绝了本次操作"
+			a.recordToolTrace(tc, result, 0)
 		} else {
-			result = a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+			result = a.executeAndTrace(ctx, tc)
 		}
 
 		msgs[i] = llm.Message{
@@ -197,4 +242,82 @@ func (a *Agent) confirmTool(tc llm.ToolCall) bool {
 	default:
 		return false
 	}
+}
+
+// executeAndTrace 执行单个工具调用，并记录其耗时与结果摘要到持久化存储。
+func (a *Agent) executeAndTrace(ctx context.Context, tc llm.ToolCall) string {
+	start := time.Now()
+	result := a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+	a.recordToolTrace(tc, result, time.Since(start))
+	return result
+}
+
+// persistTurnMessages 将本轮新增消息依次落盘，并在首轮自动填充会话标题。
+func (a *Agent) persistTurnMessages(msgs []llm.Message, userInput string) {
+	for _, m := range msgs {
+		a.persistMessage(m)
+	}
+	a.updateSessionTitle(userInput)
+}
+
+// persistMessage 将单条消息写入持久化存储（未绑定 store 时自动跳过）。
+func (a *Agent) persistMessage(msg llm.Message) {
+	if a.store == nil || a.sessionID == "" {
+		return
+	}
+	if err := a.store.AppendMessage(a.sessionID, msg); err != nil {
+		a.ui.PrintError(fmt.Errorf("持久化消息失败: %w", err))
+	}
+}
+
+// persistUsage 将单次 LLM 请求的 Token 增量累加到持久化存储。
+func (a *Agent) persistUsage(delta llm.Usage) {
+	if a.store == nil || a.sessionID == "" {
+		return
+	}
+	if err := a.store.UpdateSessionUsage(a.sessionID, delta); err != nil {
+		a.ui.PrintError(fmt.Errorf("持久化 Token 统计失败: %w", err))
+	}
+}
+
+// updateSessionTitle 使用用户首条提问的截断摘要作为会话标题。
+func (a *Agent) updateSessionTitle(userInput string) {
+	if a.store == nil || a.sessionID == "" {
+		return
+	}
+	title := truncateRunes(strings.TrimSpace(userInput), maxTitleRunes)
+	if err := a.store.UpdateSessionTitle(a.sessionID, title); err != nil {
+		a.ui.PrintError(fmt.Errorf("更新会话标题失败: %w", err))
+	}
+}
+
+// recordToolTrace 将单次工具调用的耗时、结果摘要与错误状态写入 tool_traces 表。
+func (a *Agent) recordToolTrace(tc llm.ToolCall, result string, duration time.Duration) {
+	if a.store == nil || a.sessionID == "" {
+		return
+	}
+	isErr := strings.HasPrefix(result, "错误:") ||
+		strings.HasPrefix(result, "工具执行出错") ||
+		strings.HasPrefix(result, "未知工具") ||
+		result == "用户拒绝了本次操作"
+	trace := store.ToolTrace{
+		SessionID:     a.sessionID,
+		ToolName:      tc.Function.Name,
+		ArgsJSON:      tc.Function.Arguments,
+		ResultPreview: truncateRunes(result, maxTracePreviewRunes),
+		DurationMs:    duration.Milliseconds(),
+		IsError:       isErr,
+	}
+	if err := a.store.RecordToolTrace(trace); err != nil {
+		a.ui.PrintError(fmt.Errorf("记录工具调用轨迹失败: %w", err))
+	}
+}
+
+// truncateRunes 按 Unicode 字符数（而非字节数）安全截断字符串，避免截断中文导致乱码。
+func truncateRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "..."
 }
