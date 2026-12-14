@@ -2,3 +2,7 @@
 .idea/
 *.exe
 docs/private/
+.graft/
+*.db
+*.db-wal
+*.db-shm
