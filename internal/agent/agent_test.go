@@ -47,14 +47,24 @@ func (m *mockProvider) ChatStream(ctx context.Context, messages []llm.Message, _
 // mockUI 实现 ui.UI 接口的静默测试替身，避免单测读写终端或刷屏
 type mockUI struct {
 	confirmResult ui.ConfirmResult
+	confirmQueue  []ui.ConfirmResult
+	confirmCalls  int
 }
 
-func (m *mockUI) ReadInput() (string, bool)               { return "", false }
-func (m *mockUI) PrintAssistantPrefix()                   {}
-func (m *mockUI) PrintText(string)                        {}
-func (m *mockUI) PrintNewline()                           {}
-func (m *mockUI) PrintToolCall(string, string)            {}
-func (m *mockUI) Confirm(string) ui.ConfirmResult         { return m.confirmResult }
+func (m *mockUI) ReadInput() (string, bool)    { return "", false }
+func (m *mockUI) PrintAssistantPrefix()        {}
+func (m *mockUI) PrintText(string)             {}
+func (m *mockUI) PrintNewline()                {}
+func (m *mockUI) PrintToolCall(string, string) {}
+func (m *mockUI) Confirm(string) ui.ConfirmResult {
+	m.confirmCalls++
+	if len(m.confirmQueue) > 0 {
+		res := m.confirmQueue[0]
+		m.confirmQueue = m.confirmQueue[1:]
+		return res
+	}
+	return m.confirmResult
+}
 func (m *mockUI) PrintInfo(string)                        {}
 func (m *mockUI) PrintError(error)                        {}
 func (m *mockUI) PrintUsage(llm.Usage, llm.Usage)         {}
@@ -164,5 +174,64 @@ func TestAgentConcurrentReadOnlyToolsPreserveOrder(t *testing.T) {
 	}
 	if ag.messages[4].ToolCallID != "call-2" || ag.messages[4].Content != "结果B" {
 		t.Fatalf("第 2 个工具结果回填顺序错误: %+v", ag.messages[4])
+	}
+}
+
+// confirmMockTool 实现需要人工确认的高危测试工具
+type confirmMockTool struct {
+	name   string
+	output string
+}
+
+func (c confirmMockTool) Name() string                               { return c.name }
+func (c confirmMockTool) Description() string                        { return "测试用高危工具" }
+func (c confirmMockTool) Parameters() any                            { return map[string]any{"type": "object"} }
+func (c confirmMockTool) NeedsConfirm() bool                         { return true }
+func (c confirmMockTool) Execute(_ context.Context, _ string) string { return c.output }
+
+// TestAgentConfirmAutoApprovePerTool 验证选择 ConfirmAlways 后仅对该工具自动放行，其他高危工具仍需确认
+func TestAgentConfirmAutoApprovePerTool(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(confirmMockTool{name: "edit_mock", output: "edited"})
+	reg.Register(confirmMockTool{name: "exec_mock", output: "executed"})
+
+	provider := &mockProvider{
+		replies: []mockReply{
+			{
+				msg: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{ID: "c1", Type: "function", Function: llm.ToolCallFunction{Name: "edit_mock", Arguments: "{}"}},
+						{ID: "c2", Type: "function", Function: llm.ToolCallFunction{Name: "edit_mock", Arguments: "{}"}},
+						{ID: "c3", Type: "function", Function: llm.ToolCallFunction{Name: "exec_mock", Arguments: "{}"}},
+					},
+				},
+			},
+			{
+				msg: llm.Message{Role: "assistant", Content: "处理完成"},
+			},
+		},
+	}
+
+	mui := &mockUI{
+		confirmQueue: []ui.ConfirmResult{
+			ui.ConfirmAlways, // 第一次 edit_mock 选 a -> 后续 edit_mock 自动放行
+			ui.ConfirmDeny,   // exec_mock 仍需弹窗确认 -> 拒绝
+		},
+	}
+	ag := New(provider, reg, mui)
+
+	if err := ag.RunTurn(context.Background(), "执行多次高危操作"); err != nil {
+		t.Fatalf("RunTurn 不应报错: %v", err)
+	}
+	if mui.confirmCalls != 2 {
+		t.Fatalf("应仅弹窗确认 2 次（第 2 次 edit_mock 自动放行），got=%d", mui.confirmCalls)
+	}
+	// messages: system(0), user(1), assistant(2), tool-c1(3), tool-c2(4), tool-c3(5), assistant(6)
+	if ag.messages[3].Content != "edited" || ag.messages[4].Content != "edited" {
+		t.Fatalf("edit_mock 两次调用均应成功执行: c1=%q, c2=%q", ag.messages[3].Content, ag.messages[4].Content)
+	}
+	if ag.messages[5].Content != "用户拒绝了本次操作" {
+		t.Fatalf("exec_mock 应被拒绝，got=%q", ag.messages[5].Content)
 	}
 }
