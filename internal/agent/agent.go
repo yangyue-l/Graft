@@ -49,8 +49,20 @@ func (a *Agent) TotalUsage() llm.Usage {
 	return a.totalUsage
 }
 
+// Undo 回滚最近一轮 Agent 对本地文件的全部修改，返回回滚摘要列表。
+func (a *Agent) Undo() ([]string, error) {
+	if s := a.tools.Snapshots(); s != nil {
+		return s.Undo()
+	}
+	return nil, fmt.Errorf("未启用文件快照功能")
+}
+
 // RunTurn 处理用户输入并跑完一整轮 Agent Loop，出错或取消时自动回滚本轮消息历史
 func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
+	if s := a.tools.Snapshots(); s != nil {
+		s.BeginTurn()
+		defer s.CommitTurn()
+	}
 	if a.compactThreshold > 0 && a.lastPromptTokens >= a.compactThreshold {
 		a.ui.PrintInfo("[Compact] 上下文 Token 达到阈值，正在自动压缩历史...")
 		if err := a.Compact(ctx); err != nil {

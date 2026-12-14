@@ -17,15 +17,22 @@ type Tool interface {
 
 // Registry 负责管理所有已注册的工具，替代原来硬编码的 switch 分发
 type Registry struct {
-	tools map[string]Tool
-	order []string // 记录注册顺序，保证传给模型的工具列表顺序稳定（利于 Context Caching）
+	tools     map[string]Tool
+	order     []string       // 记录注册顺序，保证传给模型的工具列表顺序稳定（利于 Context Caching）
+	snapshots *SnapshotStore // 共享的文件快照栈，供写文件工具备份与 Agent 执行 /undo
 }
 
 // NewRegistry 创建一个空的工具注册表
 func NewRegistry() *Registry {
 	return &Registry{
-		tools: make(map[string]Tool),
+		tools:     make(map[string]Tool),
+		snapshots: NewSnapshotStore(),
 	}
+}
+
+// Snapshots 返回注册表关联的文件快照栈，供 Agent 管理轮次边界和执行 /undo。
+func (r *Registry) Snapshots() *SnapshotStore {
+	return r.snapshots
 }
 
 // NewDefaultRegistry 创建并注册 Graft 默认的 7 个内置工具
@@ -33,8 +40,8 @@ func NewDefaultRegistry() *Registry {
 	r := NewRegistry()
 	r.Register(ReadFileTool{})
 	r.Register(ListDirTool{})
-	r.Register(WriteFileTool{})
-	r.Register(EditFileTool{})
+	r.Register(WriteFileTool{Snapshots: r.snapshots})
+	r.Register(EditFileTool{Snapshots: r.snapshots})
 	r.Register(RunCommandTool{})
 	r.Register(GlobTool{})
 	r.Register(GrepTool{})

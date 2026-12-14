@@ -46,6 +46,17 @@ func main() {
 			console.PrintUsage(llm.Usage{}, ag.TotalUsage())
 			continue
 		}
+		if input == "/undo" {
+			items, err := ag.Undo()
+			if err != nil {
+				console.PrintInfo("[Undo] " + err.Error())
+			} else {
+				for _, item := range items {
+					console.PrintInfo("[Undo] " + item)
+				}
+			}
+			continue
+		}
 
 		handleRunError(console, runWithCancel(func(ctx context.Context) error {
 			return ag.RunTurn(ctx, input)

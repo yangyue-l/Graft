@@ -110,7 +110,10 @@ func (ListDirTool) Execute(ctx context.Context, argsJSON string) string {
 }
 
 // WriteFileTool 新建或覆盖写入文件
-type WriteFileTool struct{}
+type WriteFileTool struct {
+	// Snapshots 是可选的文件快照存储；非 nil 时在写盘前自动备份原文件，供 /undo 回滚。
+	Snapshots *SnapshotStore
+}
 
 func (WriteFileTool) Name() string       { return "write_file" }
 func (WriteFileTool) NeedsConfirm() bool { return true }
@@ -134,7 +137,7 @@ func (WriteFileTool) Parameters() any {
 	}
 }
 
-func (WriteFileTool) Execute(ctx context.Context, argsJSON string) string {
+func (t WriteFileTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
@@ -145,6 +148,11 @@ func (WriteFileTool) Execute(ctx context.Context, argsJSON string) string {
 	path, err := safePath(args.Path)
 	if err != nil {
 		return err.Error()
+	}
+	if t.Snapshots != nil {
+		if err := t.Snapshots.RecordBeforeWrite(path, args.Path); err != nil {
+			return fmt.Sprintf("备份文件快照失败: %v", err)
+		}
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -177,7 +185,10 @@ func (WriteFileTool) Preview(argsJSON string) string {
 }
 
 // EditFileTool 精确替换文件中的唯一片段
-type EditFileTool struct{}
+type EditFileTool struct {
+	// Snapshots 是可选的文件快照存储；非 nil 时在写盘前自动备份原文件，供 /undo 回滚。
+	Snapshots *SnapshotStore
+}
 
 func (EditFileTool) Name() string       { return "edit_file" }
 func (EditFileTool) NeedsConfirm() bool { return true }
@@ -205,7 +216,7 @@ func (EditFileTool) Parameters() any {
 	}
 }
 
-func (EditFileTool) Execute(ctx context.Context, argsJSON string) string {
+func (t EditFileTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
 		Path    string `json:"path"`
 		OldText string `json:"old_text"`
@@ -232,6 +243,11 @@ func (EditFileTool) Execute(ctx context.Context, argsJSON string) string {
 	}
 	if count > 1 {
 		return fmt.Sprintf("old_text 匹配到了 %d 处，请提供更多上下文使其唯一", count)
+	}
+	if t.Snapshots != nil {
+		if err := t.Snapshots.RecordBeforeWrite(path, args.Path); err != nil {
+			return fmt.Sprintf("备份文件快照失败: %v", err)
+		}
 	}
 	newContent := strings.Replace(content, args.OldText, args.NewText, 1)
 	if err := os.WriteFile(path, []byte(newContent), 0644); err != nil {
