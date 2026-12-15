@@ -13,12 +13,18 @@ import (
 
 	"Graft/internal/agent"
 	"Graft/internal/llm"
+	"Graft/internal/mcp"
+	"Graft/internal/skills"
 	"Graft/internal/store"
 	"Graft/internal/tools"
 	"Graft/internal/ui"
 )
 
-const defaultDBPath = ".graft/graft.db"
+const (
+	defaultDBPath    = ".graft/graft.db"
+	defaultMCPConfig = ".graft/mcp.json"
+	defaultSkillsDir = ".graft/skills"
+)
 
 func main() {
 	resumeID := flag.String("resume", "", "恢复指定 ID 的历史会话")
@@ -36,7 +42,33 @@ func main() {
 	provider := llm.NewOpenAIClient(apiKey, os.Getenv("GRAFT_BASE_URL"), model)
 	registry := tools.NewDefaultRegistry()
 	console := ui.NewConsole()
+
+	if mcpCfg, err := mcp.LoadConfig(defaultMCPConfig); err != nil {
+		console.PrintError(err)
+	} else {
+		startCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		mcpMgr, mcpErrs := mcp.StartAll(startCtx, mcpCfg, registry)
+		cancel()
+		defer mcpMgr.Close()
+		for _, mcpErr := range mcpErrs {
+			console.PrintError(mcpErr)
+		}
+		if mcpMgr.ToolCount() > 0 {
+			console.PrintInfo(fmt.Sprintf("[MCP] 已加载 %d 个外部工具", mcpMgr.ToolCount()))
+		}
+	}
+
+	var skillPrompt string
+	if catalog, err := skills.LoadDir(defaultSkillsDir); err != nil {
+		console.PrintError(err)
+	} else if catalog.Count() > 0 {
+		registry.Register(skills.LoadSkillTool{Catalog: catalog})
+		skillPrompt = catalog.PromptSection()
+		console.PrintInfo(fmt.Sprintf("[Skills] 已加载 %d 个技能", catalog.Count()))
+	}
+
 	ag := agent.New(provider, registry, console)
+	ag.AppendSystemPrompt(skillPrompt)
 
 	st, err := store.Open(defaultDBPath)
 	if err != nil {

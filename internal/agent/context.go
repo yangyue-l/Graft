@@ -38,6 +38,16 @@ func buildSystemPrompt(projectDocPath string) string {
 	return defaultSystemPrompt + "\n\n## 项目规范 (GRAFT.md)\n" + doc
 }
 
+// AppendSystemPrompt 在会话开始前向 System Prompt 追加静态段落（如可用技能摘要）。
+// 调用方应仅在启动装配阶段调用一次，确保整个会话期间 messages[0] 保持字节级稳定以命中 Prompt Cache。
+func (a *Agent) AppendSystemPrompt(section string) {
+	section = strings.TrimSpace(section)
+	if section == "" || len(a.messages) == 0 {
+		return
+	}
+	a.messages[0].Content += "\n\n" + section
+}
+
 // addUsage 将单次调用的 Token 消耗与缓存命中数累加到目标 Usage 中
 func addUsage(dst *llm.Usage, src llm.Usage) {
 	dst.PromptTokens += src.PromptTokens
