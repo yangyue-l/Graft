@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"Graft/internal/llm"
+	"Graft/internal/store"
 	"Graft/internal/tools"
 	"Graft/internal/ui"
 )
@@ -233,5 +235,92 @@ func TestAgentConfirmAutoApprovePerTool(t *testing.T) {
 	}
 	if ag.messages[5].Content != "用户拒绝了本次操作" {
 		t.Fatalf("exec_mock 应被拒绝，got=%q", ag.messages[5].Content)
+	}
+}
+
+// TestAgentPersistenceResumeAndCompact 验证 Agent 绑定 SQLite 后的消息落盘、工具 Trace、会话恢复与软压缩同步。
+func TestAgentPersistenceResumeAndCompact(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "graft.db"))
+	if err != nil {
+		t.Fatalf("store.Open 失败: %v", err)
+	}
+	defer st.Close()
+
+	const sid = "sess-test-1"
+	if err := st.CreateSession(sid, "", "mock-model"); err != nil {
+		t.Fatalf("CreateSession 失败: %v", err)
+	}
+
+	reg := tools.NewRegistry()
+	reg.Register(delayReadTool{name: "read_mock", delay: 5 * time.Millisecond, output: "hello world"})
+
+	provider1 := &mockProvider{
+		replies: []mockReply{
+			{
+				msg: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{ID: "tc-1", Type: "function", Function: llm.ToolCallFunction{Name: "read_mock", Arguments: `{}`}},
+					},
+				},
+				usage: llm.Usage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120, PromptCacheHitTokens: 40},
+			},
+			{
+				msg:   llm.Message{Role: "assistant", Content: "读取结果是 hello world"},
+				usage: llm.Usage{PromptTokens: 150, CompletionTokens: 30, TotalTokens: 180, PromptCacheHitTokens: 80},
+			},
+		},
+	}
+
+	ag1 := New(provider1, reg, &mockUI{})
+	ag1.SetStore(st, sid)
+
+	if err := ag1.RunTurn(context.Background(), "帮我读一下测试内容"); err != nil {
+		t.Fatalf("RunTurn 失败: %v", err)
+	}
+
+	// 验证会话标题、工具 Trace 与账单均已落盘
+	summary, err := st.GetSession(sid)
+	if err != nil {
+		t.Fatalf("GetSession 失败: %v", err)
+	}
+	if summary.Title != "帮我读一下测试内容" {
+		t.Fatalf("会话标题未自动写入: got=%q", summary.Title)
+	}
+	stats, err := st.GetToolStats(sid)
+	if err != nil || len(stats) != 1 || stats[0].ToolName != "read_mock" || stats[0].CallCount != 1 {
+		t.Fatalf("工具调用 Trace 未正确落盘: stats=%+v, err=%v", stats, err)
+	}
+
+	// 用全新 Agent 恢复会话，验证上下文与累计 Usage 一致
+	provider2 := &mockProvider{
+		replies: []mockReply{
+			{
+				msg:   llm.Message{Role: "assistant", Content: "摘要：已读取 hello world"},
+				usage: llm.Usage{PromptTokens: 50, CompletionTokens: 10, TotalTokens: 60},
+			},
+		},
+	}
+	ag2 := New(provider2, reg, &mockUI{})
+	if err := ag2.RestoreSession(st, sid); err != nil {
+		t.Fatalf("RestoreSession 失败: %v", err)
+	}
+	if len(ag2.messages) != len(ag1.messages) {
+		t.Fatalf("恢复后的消息条数应为 %d，got=%d", len(ag1.messages), len(ag2.messages))
+	}
+	if ag2.TotalUsage().TotalTokens != 300 || ag2.TotalUsage().CachedTokens() != 120 {
+		t.Fatalf("恢复后的 Token 账单不正确: %+v", ag2.TotalUsage())
+	}
+
+	// 执行 Compact，验证软压缩已同步落盘
+	if err := ag2.Compact(context.Background()); err != nil {
+		t.Fatalf("Compact 失败: %v", err)
+	}
+	activeAfterCompact, err := st.LoadActiveMessages(sid)
+	if err != nil {
+		t.Fatalf("LoadActiveMessages 失败: %v", err)
+	}
+	if len(activeAfterCompact) != 2 {
+		t.Fatalf("压缩后活跃消息应为 2 条 (system+summary)，got=%d", len(activeAfterCompact))
 	}
 }
