@@ -2,18 +2,28 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"time"
 
 	"Graft/internal/agent"
 	"Graft/internal/llm"
+	"Graft/internal/store"
 	"Graft/internal/tools"
 	"Graft/internal/ui"
 )
 
+const defaultDBPath = ".graft/graft.db"
+
 func main() {
+	resumeID := flag.String("resume", "", "恢复指定 ID 的历史会话")
+	flag.Parse()
+
 	loadDotEnv(".env")
 
 	apiKey := os.Getenv("GRAFT_API_KEY")
@@ -22,10 +32,35 @@ func main() {
 		return
 	}
 
-	provider := llm.NewOpenAIClient(apiKey, os.Getenv("GRAFT_BASE_URL"), os.Getenv("GRAFT_MODEL"))
+	model := os.Getenv("GRAFT_MODEL")
+	provider := llm.NewOpenAIClient(apiKey, os.Getenv("GRAFT_BASE_URL"), model)
 	registry := tools.NewDefaultRegistry()
 	console := ui.NewConsole()
 	ag := agent.New(provider, registry, console)
+
+	st, err := store.Open(defaultDBPath)
+	if err != nil {
+		console.PrintError(err)
+		return
+	}
+	defer st.Close()
+
+	sessionID := *resumeID
+	if sessionID != "" {
+		if err := ag.RestoreSession(st, sessionID); err != nil {
+			console.PrintError(err)
+			return
+		}
+		console.PrintInfo("[Session] 已恢复会话: " + sessionID)
+	} else {
+		sessionID = newSessionID()
+		if err := st.CreateSession(sessionID, "", model); err != nil {
+			console.PrintError(err)
+			return
+		}
+		ag.SetStore(st, sessionID)
+		console.PrintInfo("[Session] 新建会话: " + sessionID)
+	}
 
 	for {
 		input, ok := console.ReadInput()
@@ -57,10 +92,81 @@ func main() {
 			}
 			continue
 		}
+		if input == "/sessions" {
+			printSessions(console, st, sessionID)
+			continue
+		}
+		if input == "/stats" {
+			printStats(console, st, sessionID, ag.TotalUsage())
+			continue
+		}
 
 		handleRunError(console, runWithCancel(func(ctx context.Context) error {
 			return ag.RunTurn(ctx, input)
 		}))
+	}
+}
+
+// newSessionID 生成人类可读且不易碰撞的会话 ID，格式如 sess-20261215-091500-a3f1。
+func newSessionID() string {
+	var b [2]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("sess-%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(b[:]))
+}
+
+// printSessions 打印最近的历史会话列表，标记当前所在会话。
+func printSessions(console *ui.Console, st *store.Store, currentID string) {
+	list, err := st.ListSessions(20)
+	if err != nil {
+		console.PrintError(err)
+		return
+	}
+	if len(list) == 0 {
+		console.PrintInfo("[Sessions] 暂无历史会话")
+		return
+	}
+	for _, item := range list {
+		marker := "  "
+		if item.ID == currentID {
+			marker = "* "
+		}
+		title := item.Title
+		if title == "" {
+			title = "(未命名)"
+		}
+		console.PrintInfo(fmt.Sprintf("%s%s | %s | %d tokens | %s",
+			marker, item.ID, title, item.TotalTokens, item.UpdatedAt.Local().Format("2006-01-02 15:04")))
+	}
+}
+
+// printStats 打印当前会话的 Token 消耗以及当前会话 / 全局历史的工具调用统计。
+func printStats(console *ui.Console, st *store.Store, sessionID string, usage llm.Usage) {
+	console.PrintUsage(llm.Usage{}, usage)
+
+	curStats, err := st.GetToolStats(sessionID)
+	if err != nil {
+		console.PrintError(err)
+		return
+	}
+	printToolStats(console, "当前会话工具统计", curStats)
+
+	allStats, err := st.GetToolStats("")
+	if err != nil {
+		console.PrintError(err)
+		return
+	}
+	printToolStats(console, "全局历史工具统计", allStats)
+}
+
+// printToolStats 格式化打印一组工具调用统计列表。
+func printToolStats(console *ui.Console, header string, stats []store.ToolStat) {
+	console.PrintInfo("[" + header + "]")
+	if len(stats) == 0 {
+		console.PrintInfo("  (暂无工具调用记录)")
+		return
+	}
+	for _, st := range stats {
+		console.PrintInfo(fmt.Sprintf("  %-14s 调用 %3d 次 | 平均耗时 %.1f ms", st.ToolName, st.CallCount, st.AvgDurationMs))
 	}
 }
 
