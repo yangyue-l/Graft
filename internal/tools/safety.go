@@ -41,5 +41,5 @@ func truncateOutput(s string, maxChars int) string {
 
 // isIgnoredDir 判断遍历时是否需要跳过常见的无关目录
 func isIgnoredDir(name string) bool {
-	return name == ".git" || name == ".idea" || name == "node_modules"
+	return name == ".git" || name == ".idea" || name == "node_modules" || name == ".graft"
 }

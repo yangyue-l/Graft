@@ -19,7 +19,7 @@ func (ReadFileTool) NeedsConfirm() bool {
 	return false
 }
 func (ReadFileTool) Description() string {
-	return "读取本地文件的完整内容。当用户询问某个文件内容或需要查看代码时使用。"
+	return "读取本地文件内容（带行号输出）。支持通过可选的 start_line 和 end_line 读取指定行范围，适合查看大文件的局部代码。"
 }
 func (ReadFileTool) Parameters() any {
 	return map[string]any{
@@ -29,6 +29,14 @@ func (ReadFileTool) Parameters() any {
 				"type":        "string",
 				"description": "要读取的文件路径，例如 go.mod 或 cmd/graft/main.go",
 			},
+			"start_line": map[string]any{
+				"type":        "integer",
+				"description": "可选，起始行号（从 1 开始，包含该行）。不传或 <= 0 时默认从第 1 行开始。",
+			},
+			"end_line": map[string]any{
+				"type":        "integer",
+				"description": "可选，结束行号（从 1 开始，包含该行）。不传或 <= 0 时默认读到文件末尾。",
+			},
 		},
 		"required": []string{"path"},
 	}
@@ -36,7 +44,9 @@ func (ReadFileTool) Parameters() any {
 
 func (ReadFileTool) Execute(ctx context.Context, argsJSON string) string {
 	var args struct {
-		Path string `json:"path"`
+		Path      string `json:"path"`
+		StartLine int    `json:"start_line"`
+		EndLine   int    `json:"end_line"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return fmt.Sprintf("参数解析失败: %v", err)
@@ -49,7 +59,38 @@ func (ReadFileTool) Execute(ctx context.Context, argsJSON string) string {
 	if err != nil {
 		return fmt.Sprintf("读取文件失败: %v", err)
 	}
-	return string(data)
+	return formatLines(string(data), args.StartLine, args.EndLine)
+}
+
+// formatLines 按行切分文件内容，根据可选的 [startLine, endLine] 闭区间输出带行号的文本。
+func formatLines(content string, startLine, endLine int) string {
+	if content == "" {
+		return "(空文件)"
+	}
+
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	normalized = strings.TrimSuffix(normalized, "\n")
+	lines := strings.Split(normalized, "\n")
+	total := len(lines)
+
+	if startLine <= 0 {
+		startLine = 1
+	}
+	if endLine <= 0 || endLine > total {
+		endLine = total
+	}
+	if startLine > total || startLine > endLine {
+		return fmt.Sprintf("行号范围无效：请求 %d-%d，文件共 %d 行", startLine, endLine, total)
+	}
+
+	var sb strings.Builder
+	for i := startLine; i <= endLine; i++ {
+		fmt.Fprintf(&sb, "%d: %s\n", i, lines[i-1])
+	}
+	if startLine > 1 || endLine < total {
+		fmt.Fprintf(&sb, "... (显示第 %d-%d 行，共 %d 行)\n", startLine, endLine, total)
+	}
+	return sb.String()
 }
 
 // ListDirTool 列出指定目录内容

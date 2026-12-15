@@ -48,6 +48,16 @@ func NewDefaultRegistry() *Registry {
 	return r
 }
 
+// NewReadOnlyRegistry 创建并注册仅包含只读内置工具的注册表，供只读 Subagent 使用。
+func NewReadOnlyRegistry() *Registry {
+	r := NewRegistry()
+	r.Register(ReadFileTool{})
+	r.Register(ListDirTool{})
+	r.Register(GlobTool{})
+	r.Register(GrepTool{})
+	return r
+}
+
 // Register 注册一个工具到注册表
 func (r *Registry) Register(t Tool) {
 	name := t.Name()
