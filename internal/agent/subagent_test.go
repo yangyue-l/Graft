@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"Graft/internal/llm"
-	"Graft/internal/tools"
-	"Graft/internal/ui"
+	"github.com/yangyue-l/Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/tools"
+	"github.com/yangyue-l/Graft/internal/ui"
 )
 
 // recordingProvider 在测试中同时记录每轮看到的 tools Schema 与 messages，并按预设回复返回。

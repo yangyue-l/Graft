@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"Graft/internal/tools"
+	"github.com/yangyue-l/Graft/internal/tools"
 )
 
 var _ tools.Tool = LoadSkillTool{}

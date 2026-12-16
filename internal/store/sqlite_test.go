@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/llm"
 )
 
 func openTestStore(t *testing.T) *Store {

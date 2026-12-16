@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"Graft/internal/llm"
-	"Graft/internal/store"
+	"github.com/yangyue-l/Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/store"
 )
 
 func TestLoadTasksFromRepo(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/llm"
 
 	_ "modernc.org/sqlite" // 注册纯 Go SQLite 驱动（驱动名 "sqlite"），零 CGO 依赖
 )

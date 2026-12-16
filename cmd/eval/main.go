@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"Graft/internal/store"
+	"github.com/yangyue-l/Graft/internal/store"
 )
 
 // TaskSpec 描述单个 Eval 评测任务的元信息与客观判分规则（对应 task.json）。

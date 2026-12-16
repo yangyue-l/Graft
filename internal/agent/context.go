@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/llm"
 )
 
 const (

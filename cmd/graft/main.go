@@ -11,13 +11,13 @@ import (
 	"os/signal"
 	"time"
 
-	"Graft/internal/agent"
-	"Graft/internal/llm"
-	"Graft/internal/mcp"
-	"Graft/internal/skills"
-	"Graft/internal/store"
-	"Graft/internal/tools"
-	"Graft/internal/ui"
+	"github.com/yangyue-l/Graft/internal/agent"
+	"github.com/yangyue-l/Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/mcp"
+	"github.com/yangyue-l/Graft/internal/skills"
+	"github.com/yangyue-l/Graft/internal/store"
+	"github.com/yangyue-l/Graft/internal/tools"
+	"github.com/yangyue-l/Graft/internal/ui"
 )
 
 const (

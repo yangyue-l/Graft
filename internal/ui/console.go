@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/llm"
 )
 
 // ConfirmResult 表示用户在人工确认提示中的选择结果。

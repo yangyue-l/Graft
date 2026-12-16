@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"Graft/internal/tools"
+	"github.com/yangyue-l/Graft/internal/tools"
 )
 
 // TestHelperMCPServer 是供单测拉起的模拟 Stdio MCP Server 子进程。

@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"Graft/internal/llm"
-	"Graft/internal/store"
-	"Graft/internal/tools"
-	"Graft/internal/ui"
+	"github.com/yangyue-l/Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/store"
+	"github.com/yangyue-l/Graft/internal/tools"
+	"github.com/yangyue-l/Graft/internal/ui"
 )
 
 const (

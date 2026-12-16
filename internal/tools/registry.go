@@ -3,7 +3,7 @@ package tools
 import (
 	"context"
 
-	"Graft/internal/llm"
+	"github.com/yangyue-l/Graft/internal/llm"
 )
 
 // Tool 定义单个工具必须实现的统一接口
