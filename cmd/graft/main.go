@@ -41,6 +41,7 @@ func main() {
 	model := os.Getenv("GRAFT_MODEL")
 	provider := llm.NewOpenAIClient(apiKey, os.Getenv("GRAFT_BASE_URL"), model)
 	registry := tools.NewDefaultRegistry()
+	registry.Register(agent.NewExploreCodebaseTool(provider))
 	console := ui.NewConsole()
 
 	if mcpCfg, err := mcp.LoadConfig(defaultMCPConfig); err != nil {
