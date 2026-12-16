@@ -1,5 +1,6 @@
 .env
 .idea/
+/graft
 *.exe
 docs/private/
 .graft/

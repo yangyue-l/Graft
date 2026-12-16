@@ -92,7 +92,7 @@ flowchart TB
 
 ### 1. 环境准备
 
-需要 Go 1.22+（本仓库使用 `go 1.26.0`），在项目根目录创建 `.env`（或直接导出环境变量）：
+需要 Go 1.26+（由 `go.mod` 与 `modernc.org/sqlite v1.64.0` 要求），可复制 `.env.example` 为 `.env`（或直接导出环境变量，外部环境变量优先级高于 `.env`）：
 
 ```env
 GRAFT_API_KEY=your_api_key
@@ -161,12 +161,13 @@ go run ./cmd/eval --max-steps 15 --timeout 180s
 ```text
 Graft/
 ├── cmd/
-│   ├── graft/           # CLI 主入口、REPL、非交互模式与 .env 加载
+│   ├── graft/           # CLI 主入口、REPL 与非交互模式
 │   └── eval/            # 自动化 Eval 评测 Runner 及离线单测
 ├── eval/
 │   └── tasks/           # 5 道独立 Go 评测考题（Bug 修复 / 功能 / 补单测 / 重构）
 ├── internal/
 │   ├── agent/           # Agent Loop、上下文软压缩、只读 Subagent
+│   ├── env/             # .env 加载工具（外部环境变量优先）
 │   ├── llm/             # OpenAI 兼容流式客户端、SSE 解析与指数退避重试
 │   ├── mcp/             # 纯标准库 Stdio MCP 客户端与 Registry 适配器
 │   ├── skills/          # SKILL.md 扫描器与 load_skill 渐进式加载工具
