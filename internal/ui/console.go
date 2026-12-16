@@ -37,8 +37,10 @@ type Console struct {
 }
 
 func NewConsole() *Console {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	return &Console{
-		sc: bufio.NewScanner(os.Stdin),
+		sc: sc,
 	}
 }
 

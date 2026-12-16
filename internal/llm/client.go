@@ -36,11 +36,13 @@ func NewOpenAIClient(apiKey, baseURL, model string) *OpenAIClient {
 	if model == "" {
 		model = "deepseek-chat"
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 120 * time.Second
 	return &OpenAIClient{
 		APIKey:         apiKey,
 		BaseURL:        baseURL,
 		Model:          model,
-		HTTP:           &http.Client{Timeout: 120 * time.Second},
+		HTTP:           &http.Client{Transport: transport},
 		MaxRetries:     3,
 		RetryBaseDelay: time.Second,
 	}
@@ -107,13 +109,13 @@ func (c *OpenAIClient) ChatStream(ctx context.Context, messages []Message, tools
 	var usage Usage
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data: ") {
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			break
 		}

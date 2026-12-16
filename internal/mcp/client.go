@@ -69,11 +69,45 @@ type callToolResult struct {
 	IsError bool           `json:"isError,omitempty"`
 }
 
+// limitedBuffer 保存最近写入的有限字节数，用于捕获 MCP Server 的 stderr 以便排障。
+type limitedBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.max <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= b.max {
+		b.buf = append(b.buf[:0], p[len(p)-b.max:]...)
+		return len(p), nil
+	}
+	if overflow := len(b.buf) + len(p) - b.max; overflow > 0 {
+		b.buf = append(b.buf[:0], b.buf[overflow:]...)
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.buf))
+}
+
 // Client 是一个基于标准输入输出（Stdio）的轻量 MCP JSON-RPC 2.0 客户端。
 type Client struct {
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
 	stdout    *bufio.Reader
+	stderr    *limitedBuffer
 	writeMu   sync.Mutex
 	nextID    atomic.Int64
 	pendingMu sync.Mutex
@@ -105,7 +139,8 @@ func Start(cfg ServerConfig) (*Client, error) {
 		return nil, err
 	}
 
-	cmd.Stderr = io.Discard
+	stderrBuf := &limitedBuffer{max: 4096}
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -113,6 +148,7 @@ func Start(cfg ServerConfig) (*Client, error) {
 		cmd:     cmd,
 		stdin:   in,
 		stdout:  bufio.NewReader(out),
+		stderr:  stderrBuf,
 		pending: make(map[int64]chan rpcResponse),
 		closed:  make(chan struct{}),
 	}
@@ -148,6 +184,9 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-c.closed:
+		if detail := c.StderrOutput(); detail != "" {
+			return fmt.Errorf("mcp server连接已关闭 (stderr: %s)", detail)
+		}
 		return errors.New("mcp server连接已关闭")
 	case resp := <-respCh:
 		if resp.Error != nil {
@@ -160,6 +199,14 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		}
 		return nil
 	}
+}
+
+// StderrOutput 返回已捕获的 MCP Server 最近 stderr 日志，便于排查启动或通信失败原因。
+func (c *Client) StderrOutput() string {
+	if c == nil {
+		return ""
+	}
+	return c.stderr.String()
 }
 
 // Initialize 执行 MCP 协议初始化握手。

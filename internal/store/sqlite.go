@@ -85,6 +85,7 @@ func (s *Store) Close() error {
 func (s *Store) initSchema() error {
 	const ddl = `
 PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS sessions (

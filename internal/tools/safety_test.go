@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -39,5 +41,31 @@ func TestSafePath(t *testing.T) {
 				t.Fatalf("safePath(%q) err=%v, wantErr=%v", tc.path, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestSafePathBlocksSymlinkEscape 验证指向工作区外部的符号链接（包括其下尚未创建的文件）会被拒绝。
+func TestSafePathBlocksSymlinkEscape(t *testing.T) {
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("获取当前目录失败: %v", err)
+	}
+	outside := t.TempDir()
+	workspace := t.TempDir()
+	if err := os.Chdir(workspace); err != nil {
+		t.Fatalf("切换工作区失败: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+	linkPath := filepath.Join(workspace, "escape_link")
+	if err := os.Symlink(outside, linkPath); err != nil {
+		t.Skipf("当前环境不支持创建符号链接，跳过测试: %v", err)
+	}
+
+	if _, err := safePath("escape_link"); err == nil {
+		t.Fatal("指向工作区外部的符号链接目录应被拒绝")
+	}
+	if _, err := safePath(filepath.Join("escape_link", "new_file.txt")); err == nil {
+		t.Fatal("通过符号链接在工作区外新建文件应被拒绝")
 	}
 }

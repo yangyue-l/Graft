@@ -89,3 +89,23 @@ func TestOpenAIClientRetrySuccess(t *testing.T) {
 		t.Fatalf("Usage.TotalTokens 应为 15，got=%d", usage.TotalTokens)
 	}
 }
+
+// TestOpenAIClientSSEWithoutSpace 验证兼容网关发送不带空格的 "data:{...}" SSE 帧时可正常解析。
+func TestOpenAIClientSSEWithoutSpace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data:{\"choices\":[{\"delta\":{\"content\":\"hello \"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n")
+		fmt.Fprint(w, "data:[DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client := NewOpenAIClient("test-key", srv.URL, "test-model")
+	msg, _, err := client.ChatStream(context.Background(), []Message{{Role: "user", Content: "hi"}}, nil, nil)
+	if err != nil {
+		t.Fatalf("无空格 SSE 帧解析失败: %v", err)
+	}
+	if msg.Content != "hello world" {
+		t.Fatalf("返回内容不匹配: got=%q, want=%q", msg.Content, "hello world")
+	}
+}
