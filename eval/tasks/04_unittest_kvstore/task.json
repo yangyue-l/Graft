@@ -1,0 +1,8 @@
+{
+  "name": "04_unittest_kvstore",
+  "category": "补写单测",
+  "prompt": "为当前目录的 kvstore.go 编写全面的单元测试文件 kvstore_test.go，覆盖正常读写、过期失效、永久键（ttl<=0）、覆盖更新、删除、Len、PurgeExpired 和并发读写场景，确保 go test -race -cover ./... 全部通过且语句覆盖率不低于 85%。不要修改 kvstore.go。",
+  "test_args": ["-race", "-cover", "-v", "./..."],
+  "min_coverage": 85.0,
+  "protected_files": ["kvstore.go"]
+}

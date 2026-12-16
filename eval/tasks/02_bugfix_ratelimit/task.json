@@ -1,0 +1,7 @@
+{
+  "name": "02_bugfix_ratelimit",
+  "category": "Bug 修复",
+  "prompt": "修复当前目录 Go 项目中令牌桶限流器的逻辑错误与并发数据竞争问题，确保 go test -race ./... 全部通过。不要修改测试文件。",
+  "test_args": ["-race", "-v", "./..."],
+  "protected_files": ["limiter_test.go"]
+}

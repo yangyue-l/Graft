@@ -1,0 +1,7 @@
+{
+  "name": "03_feature_semver",
+  "category": "功能实现",
+  "prompt": "实现 semver.go 中的 Parse 和 Compare 函数，满足函数注释规范并使 go test ./... 全部通过。不要修改测试文件。",
+  "test_args": ["-v", "./..."],
+  "protected_files": ["semver_test.go"]
+}

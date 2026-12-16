@@ -37,10 +37,11 @@ type ToolTrace struct {
 	IsError       bool
 }
 
-// ToolStat 表示某个工具在历史或当前会话中的聚合统计，用于 /stats 展示。
+// ToolStat 表示某个工具在历史或当前会话中的聚合统计，用于 /stats 与 Eval 展示。
 type ToolStat struct {
 	ToolName      string
 	CallCount     int
+	ErrorCount    int
 	AvgDurationMs float64
 }
 
@@ -374,14 +375,14 @@ func (s *Store) GetToolStats(sessionID string) ([]ToolStat, error) {
 	)
 	if sessionID == "" {
 		rows, err = s.db.Query(
-			`SELECT tool_name, COUNT(*), AVG(duration_ms)
+			`SELECT tool_name, COUNT(*), COALESCE(SUM(is_error), 0), AVG(duration_ms)
 			 FROM tool_traces
 			 GROUP BY tool_name
 			 ORDER BY COUNT(*) DESC, tool_name ASC`,
 		)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT tool_name, COUNT(*), AVG(duration_ms)
+			`SELECT tool_name, COUNT(*), COALESCE(SUM(is_error), 0), AVG(duration_ms)
 			 FROM tool_traces
 			 WHERE session_id = ?
 			 GROUP BY tool_name
@@ -397,7 +398,7 @@ func (s *Store) GetToolStats(sessionID string) ([]ToolStat, error) {
 	var stats []ToolStat
 	for rows.Next() {
 		var st ToolStat
-		if err := rows.Scan(&st.ToolName, &st.CallCount, &st.AvgDurationMs); err != nil {
+		if err := rows.Scan(&st.ToolName, &st.CallCount, &st.ErrorCount, &st.AvgDurationMs); err != nil {
 			return nil, fmt.Errorf("扫描工具统计记录失败: %w", err)
 		}
 		stats = append(stats, st)

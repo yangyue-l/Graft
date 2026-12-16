@@ -1,0 +1,7 @@
+{
+  "name": "01_bugfix_lru",
+  "category": "Bug 修复",
+  "prompt": "修复当前目录 Go 项目中的 LRU 缓存 Bug，使 go test ./... 全部通过。不要修改测试文件。",
+  "test_args": ["-v", "./..."],
+  "protected_files": ["lru_test.go"]
+}

@@ -222,7 +222,8 @@ func printToolStats(console *ui.Console, header string, stats []store.ToolStat) 
 		return
 	}
 	for _, st := range stats {
-		console.PrintInfo(fmt.Sprintf("  %-14s 调用 %3d 次 | 平均耗时 %.1f ms", st.ToolName, st.CallCount, st.AvgDurationMs))
+		console.PrintInfo(fmt.Sprintf("  %-14s 调用 %3d 次 | 失败 %2d 次 | 平均耗时 %.1f ms",
+			st.ToolName, st.CallCount, st.ErrorCount, st.AvgDurationMs))
 	}
 }
 

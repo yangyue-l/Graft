@@ -1,0 +1,7 @@
+{
+  "name": "05_refactor_pricing",
+  "category": "局部重构",
+  "prompt": "重构当前目录的定价与发票模块：抽取统一的导出函数 CalculateDiscount(subtotalCents int, tier string) (int, error) 消除 pricing.go 与 invoice.go 中的重复折扣逻辑，补充 vip 档位（20% 折扣）支持并校验负数金额和未知档位，确保 go test ./... 全部通过。不要修改测试文件。",
+  "test_args": ["-v", "./..."],
+  "protected_files": ["pricing_test.go"]
+}
