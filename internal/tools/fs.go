@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,30 +43,30 @@ func (ReadFileTool) Parameters() any {
 	}
 }
 
-func (ReadFileTool) Execute(ctx context.Context, argsJSON string) string {
+func (ReadFileTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Path      string `json:"path"`
 		StartLine int    `json:"start_line"`
 		EndLine   int    `json:"end_line"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf("参数解析失败: %v", err)
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	path, err := safePath(args.Path)
 	if err != nil {
-		return err.Error()
+		return "", err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Sprintf("读取文件失败: %v", err)
+		return "", fmt.Errorf("读取文件失败: %w", err)
 	}
 	return formatLines(string(data), args.StartLine, args.EndLine)
 }
 
 // formatLines 按行切分文件内容，根据可选的 [startLine, endLine] 闭区间输出带行号的文本。
-func formatLines(content string, startLine, endLine int) string {
+func formatLines(content string, startLine, endLine int) (string, error) {
 	if content == "" {
-		return "(空文件)"
+		return "(空文件)", nil
 	}
 
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
@@ -80,7 +81,7 @@ func formatLines(content string, startLine, endLine int) string {
 		endLine = total
 	}
 	if startLine > total || startLine > endLine {
-		return fmt.Sprintf("行号范围无效：请求 %d-%d，文件共 %d 行", startLine, endLine, total)
+		return "", fmt.Errorf("行号范围无效：请求 %d-%d，文件共 %d 行", startLine, endLine, total)
 	}
 
 	var sb strings.Builder
@@ -90,7 +91,7 @@ func formatLines(content string, startLine, endLine int) string {
 	if startLine > 1 || endLine < total {
 		fmt.Fprintf(&sb, "... (显示第 %d-%d 行，共 %d 行)\n", startLine, endLine, total)
 	}
-	return sb.String()
+	return sb.String(), nil
 }
 
 // ListDirTool 列出指定目录内容
@@ -117,22 +118,22 @@ func (ListDirTool) Parameters() any {
 	}
 }
 
-func (ListDirTool) Execute(ctx context.Context, argsJSON string) string {
+func (ListDirTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Path string `json:"path"`
 	}
 	if strings.TrimSpace(argsJSON) != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			return fmt.Sprintf("解析路径参数失败: %v", err)
+			return "", fmt.Errorf("解析路径参数失败: %w", err)
 		}
 	}
 	path, err := safePath(args.Path)
 	if err != nil {
-		return err.Error()
+		return "", err
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return fmt.Sprintf("读取目录失败: %v", err)
+		return "", fmt.Errorf("读取目录失败: %w", err)
 	}
 
 	var sb strings.Builder
@@ -147,7 +148,7 @@ func (ListDirTool) Execute(ctx context.Context, argsJSON string) string {
 		}
 		sb.WriteString("\n")
 	}
-	return sb.String()
+	return sb.String(), nil
 }
 
 // WriteFileTool 新建或覆盖写入文件
@@ -178,31 +179,31 @@ func (WriteFileTool) Parameters() any {
 	}
 }
 
-func (t WriteFileTool) Execute(ctx context.Context, argsJSON string) string {
+func (t WriteFileTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf("参数解析失败: %v", err)
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	path, err := safePath(args.Path)
 	if err != nil {
-		return err.Error()
+		return "", err
 	}
 	if t.Snapshots != nil {
 		if err := t.Snapshots.RecordBeforeWrite(path, args.Path); err != nil {
-			return fmt.Sprintf("备份文件快照失败: %v", err)
+			return "", fmt.Errorf("备份文件快照失败: %w", err)
 		}
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Sprintf("创建父目录失败: %v", err)
+		return "", fmt.Errorf("创建父目录失败: %w", err)
 	}
 	if err := os.WriteFile(path, []byte(args.Content), 0644); err != nil {
-		return fmt.Sprintf("写入文件失败: %v", err)
+		return "", fmt.Errorf("写入文件失败: %w", err)
 	}
-	return fmt.Sprintf("已成功写入文件: %s", args.Path)
+	return fmt.Sprintf("已成功写入文件: %s", args.Path), nil
 }
 
 // Preview 在人工确认前生成本次 write_file 操作的 Diff 预览。
@@ -257,44 +258,44 @@ func (EditFileTool) Parameters() any {
 	}
 }
 
-func (t EditFileTool) Execute(ctx context.Context, argsJSON string) string {
+func (t EditFileTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Path    string `json:"path"`
 		OldText string `json:"old_text"`
 		NewText string `json:"new_text"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf("参数解析失败: %v", err)
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	if args.OldText == "" {
-		return "old_text 不能为空"
+		return "", errors.New("old_text 不能为空")
 	}
 	path, err := safePath(args.Path)
 	if err != nil {
-		return err.Error()
+		return "", err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Sprintf("读取文件失败: %v", err)
+		return "", fmt.Errorf("读取文件失败: %w", err)
 	}
 	content := string(data)
 	count := strings.Count(content, args.OldText)
 	if count == 0 {
-		return "未找到匹配的 old_text，请先 read_file 确认文件最新内容"
+		return "", errors.New("未找到匹配的 old_text，请先 read_file 确认文件最新内容")
 	}
 	if count > 1 {
-		return fmt.Sprintf("old_text 匹配到了 %d 处，请提供更多上下文使其唯一", count)
+		return "", fmt.Errorf("old_text 匹配到了 %d 处，请提供更多上下文使其唯一", count)
 	}
 	if t.Snapshots != nil {
 		if err := t.Snapshots.RecordBeforeWrite(path, args.Path); err != nil {
-			return fmt.Sprintf("备份文件快照失败: %v", err)
+			return "", fmt.Errorf("备份文件快照失败: %w", err)
 		}
 	}
 	newContent := strings.Replace(content, args.OldText, args.NewText, 1)
 	if err := os.WriteFile(path, []byte(newContent), 0644); err != nil {
-		return fmt.Sprintf("写入文件失败: %v", err)
+		return "", fmt.Errorf("写入文件失败: %w", err)
 	}
-	return fmt.Sprintf("已成功修改文件: %s", args.Path)
+	return fmt.Sprintf("已成功修改文件: %s", args.Path), nil
 }
 
 // Preview 在人工确认前生成本次 edit_file 操作的 Diff 预览。

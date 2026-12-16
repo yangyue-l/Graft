@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,6 +13,9 @@ import (
 	"github.com/yangyue-l/Graft/internal/tools"
 	"github.com/yangyue-l/Graft/internal/ui"
 )
+
+// ErrMaxStepsReached 表示单轮对话达到最大工具调用步数上限仍未收敛。
+var ErrMaxStepsReached = errors.New("达到最大步数限制")
 
 const (
 	defaultSystemPrompt     = "你是 Graft，一个简洁高效的本地编程助手。需要了解目录、查看或修改文件、运行命令时请主动调用工具。"
@@ -171,8 +175,7 @@ func (a *Agent) RunTurn(ctx context.Context, userInput string) error {
 	}
 
 	a.persistTurnMessages(a.messages[prevLen:], userInput)
-	a.ui.PrintInfo("\n[提示] 达到最大步数限制，已停止")
-	return nil
+	return ErrMaxStepsReached
 }
 
 // allReadOnly 判断本批工具调用是否全部为无需人工确认的只读工具。
@@ -220,7 +223,7 @@ func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []ll
 		var result string
 		if a.tools.NeedsConfirm(tc.Function.Name) && !a.confirmTool(tc) {
 			result = "用户拒绝了本次操作"
-			a.recordToolTrace(tc, result, 0)
+			a.recordToolTrace(tc, result, 0, true)
 		} else {
 			result = a.executeAndTrace(ctx, tc)
 		}
@@ -257,11 +260,11 @@ func (a *Agent) confirmTool(tc llm.ToolCall) bool {
 	}
 }
 
-// executeAndTrace 执行单个工具调用，并记录其耗时与结果摘要到持久化存储。
+// executeAndTrace 执行单个工具调用，并记录其耗时、错误状态与结果摘要到持久化存储。
 func (a *Agent) executeAndTrace(ctx context.Context, tc llm.ToolCall) string {
 	start := time.Now()
-	result := a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
-	a.recordToolTrace(tc, result, time.Since(start))
+	result, err := a.tools.Execute(ctx, tc.Function.Name, tc.Function.Arguments)
+	a.recordToolTrace(tc, result, time.Since(start), err != nil)
 	return result
 }
 
@@ -305,7 +308,7 @@ func (a *Agent) updateSessionTitle(userInput string) {
 }
 
 // recordToolTrace 将单次工具调用的耗时、结果摘要与错误状态写入 tool_traces 表。
-func (a *Agent) recordToolTrace(tc llm.ToolCall, result string, duration time.Duration) {
+func (a *Agent) recordToolTrace(tc llm.ToolCall, result string, duration time.Duration, isErr bool) {
 	if a.store == nil || a.sessionID == "" {
 		return
 	}
@@ -315,45 +318,11 @@ func (a *Agent) recordToolTrace(tc llm.ToolCall, result string, duration time.Du
 		ArgsJSON:      tc.Function.Arguments,
 		ResultPreview: truncateRunes(result, maxTracePreviewRunes),
 		DurationMs:    duration.Milliseconds(),
-		IsError:       isToolErrorResult(result),
+		IsError:       isErr,
 	}
 	if err := a.store.RecordToolTrace(trace); err != nil {
 		a.ui.PrintError(fmt.Errorf("记录工具调用轨迹失败: %w", err))
 	}
-}
-
-// isToolErrorResult 根据工具返回文本的首行判断本次调用是否失败。
-// 注意保留 glob/grep 正常空结果（如“未找到匹配的文件/内容”）不被误判为错误。
-func isToolErrorResult(result string) bool {
-	firstLine, _, _ := strings.Cut(strings.TrimSpace(result), "\n")
-	if firstLine == "" {
-		return false
-	}
-
-	errorPrefixes := []string{
-		"错误:",
-		"工具执行出错",
-		"未知工具",
-		"用户拒绝了本次操作",
-		"参数解析失败:",
-		"解析路径参数失败:",
-		"拒绝访问工作区外的路径:",
-		"读取文件失败:",
-		"写入文件失败:",
-		"读取目录失败:",
-		"创建父目录失败:",
-		"备份文件快照失败:",
-		"搜索目录失败:",
-		"命令执行失败:",
-		"未找到匹配的 old_text",
-		"未找到技能 ",
-	}
-	for _, prefix := range errorPrefixes {
-		if strings.HasPrefix(firstLine, prefix) {
-			return true
-		}
-	}
-	return strings.HasPrefix(firstLine, "MCP 工具 ") && strings.Contains(firstLine, "调用失败:")
 }
 
 // truncateRunes 按 Unicode 字符数（而非字节数）安全截断字符串，避免截断中文导致乱码。

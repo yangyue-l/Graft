@@ -332,13 +332,19 @@ func TestStartAll_DeterministicOrderAndAdapter(t *testing.T) {
 	}
 
 	// 验证通过 Registry.Execute 端到端调用 MCP 工具
-	got := reg.Execute(ctx, "mcp_beta_z_echo", `{"msg":"graft"}`)
+	got, err := reg.Execute(ctx, "mcp_beta_z_echo", `{"msg":"graft"}`)
+	if err != nil {
+		t.Fatalf("unexpected execute error: %v", err)
+	}
 	if got != "echo:graft\ntag:B" {
 		t.Fatalf("unexpected execute result: %q", got)
 	}
 
-	// 验证失败工具通过 Registry.Execute 返回可读错误文本而非 panic
-	errText := reg.Execute(ctx, "mcp_alpha_fail_tool", `{}`)
+	// 验证失败工具通过 Registry.Execute 返回可读错误文本与非 nil error，而非 panic
+	errText, err := reg.Execute(ctx, "mcp_alpha_fail_tool", `{}`)
+	if err == nil {
+		t.Fatalf("expected non-nil error for mcp_alpha_fail_tool")
+	}
 	if !strings.Contains(errText, "调用失败") || !strings.Contains(errText, "boom from tool") {
 		t.Fatalf("unexpected error text: %q", errText)
 	}

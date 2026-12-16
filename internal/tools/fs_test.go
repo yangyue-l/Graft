@@ -32,6 +32,7 @@ func TestFormatLines(t *testing.T) {
 		startLine int
 		endLine   int
 		want      string
+		wantErr   string
 	}{
 		{
 			name:    "空文件",
@@ -62,20 +63,29 @@ func TestFormatLines(t *testing.T) {
 			content:   "a\nb\n",
 			startLine: 5,
 			endLine:   10,
-			want:      "行号范围无效：请求 5-2，文件共 2 行",
+			wantErr:   "行号范围无效：请求 5-2，文件共 2 行",
 		},
 		{
 			name:      "startLine大于endLine返回无效提示",
 			content:   "a\nb\nc\n",
 			startLine: 3,
 			endLine:   1,
-			want:      "行号范围无效：请求 3-1，文件共 3 行",
+			wantErr:   "行号范围无效：请求 3-1，文件共 3 行",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := formatLines(tc.content, tc.startLine, tc.endLine)
+			got, err := formatLines(tc.content, tc.startLine, tc.endLine)
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("formatLines() err=%v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("formatLines() unexpected err=%v", err)
+			}
 			if got != tc.want {
 				t.Fatalf("formatLines() =\n%q\nwant:\n%q", got, tc.want)
 			}
@@ -101,7 +111,10 @@ func TestReadFileToolWithLineRange(t *testing.T) {
 	}
 
 	tool := ReadFileTool{}
-	got := tool.Execute(context.Background(), `{"path":"demo.txt","start_line":2,"end_line":3}`)
+	got, err := tool.Execute(context.Background(), `{"path":"demo.txt","start_line":2,"end_line":3}`)
+	if err != nil {
+		t.Fatalf("ReadFileTool.Execute() unexpected err=%v", err)
+	}
 	want := "2: second\n3: third\n... (显示第 2-3 行，共 4 行)\n"
 	if got != want {
 		t.Fatalf("ReadFileTool.Execute() =\n%q\nwant:\n%q", got, want)
@@ -127,9 +140,9 @@ func TestNewReadOnlyRegistry(t *testing.T) {
 	}
 
 	for _, forbidden := range []string{"write_file", "edit_file", "run_command"} {
-		res := r.Execute(context.Background(), forbidden, `{}`)
-		if !strings.HasPrefix(res, "未知工具:") {
-			t.Errorf("只读注册表不应允许执行 %q，got=%q", forbidden, res)
+		res, err := r.Execute(context.Background(), forbidden, `{}`)
+		if err == nil || !strings.HasPrefix(res, "未知工具:") {
+			t.Errorf("只读注册表不应允许执行 %q，res=%q, err=%v", forbidden, res, err)
 		}
 	}
 }

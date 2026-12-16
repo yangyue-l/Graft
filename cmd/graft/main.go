@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yangyue-l/Graft/internal/agent"
+	"github.com/yangyue-l/Graft/internal/env"
 	"github.com/yangyue-l/Graft/internal/llm"
 	"github.com/yangyue-l/Graft/internal/mcp"
 	"github.com/yangyue-l/Graft/internal/skills"
@@ -39,7 +40,7 @@ func run() int {
 	maxSteps := flag.Int("max-steps", defaultMaxSteps, "单轮最大工具调用步数")
 	flag.Parse()
 
-	loadDotEnv(".env")
+	env.LoadIfUnset(".env")
 
 	apiKey := os.Getenv("GRAFT_API_KEY")
 	if apiKey == "" {
@@ -47,8 +48,7 @@ func run() int {
 		return 1
 	}
 
-	model := os.Getenv("GRAFT_MODEL")
-	provider := llm.NewOpenAIClient(apiKey, os.Getenv("GRAFT_BASE_URL"), model)
+	provider := llm.NewOpenAIClient(apiKey, os.Getenv("GRAFT_BASE_URL"), os.Getenv("GRAFT_MODEL"))
 	registry := tools.NewDefaultRegistry()
 	registry.Register(agent.NewExploreCodebaseTool(provider))
 	console := ui.NewConsole()
@@ -98,7 +98,7 @@ func run() int {
 		console.PrintInfo("[Session] 已恢复会话: " + sessionID)
 	} else {
 		sessionID = newSessionID()
-		if err := st.CreateSession(sessionID, "", model); err != nil {
+		if err := st.CreateSession(sessionID, "", provider.Model); err != nil {
 			console.PrintError(err)
 			return 1
 		}
@@ -236,13 +236,17 @@ func runWithCancel(fn func(ctx context.Context) error) error {
 	return fn(ctx)
 }
 
-// handleRunError 统一处理执行结果：区分“用户主动取消”和真正的运行错误。
+// handleRunError 统一处理执行结果：区分“用户主动取消”、“达到最大步数限制”和真正的运行错误。
 func handleRunError(console *ui.Console, err error) {
 	if err == nil {
 		return
 	}
 	if errors.Is(err, context.Canceled) {
 		console.PrintInfo("\n[已取消] 本轮操作已中断")
+		return
+	}
+	if errors.Is(err, agent.ErrMaxStepsReached) {
+		console.PrintInfo("\n[提示] 达到最大步数限制，已停止")
 		return
 	}
 	console.PrintError(err)

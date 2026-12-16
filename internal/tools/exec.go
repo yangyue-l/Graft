@@ -31,24 +31,24 @@ func (RunCommandTool) Parameters() any {
 	}
 }
 
-func (RunCommandTool) Execute(ctx context.Context, argsJSON string) string {
+func (RunCommandTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Command string `json:"command"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf("参数解析失败: %v", err)
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := buildShellCommand(cmdCtx, runtime.GOOS, args.Command)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Sprintf("命令执行失败: %v\n输出:\n%s", err, string(output))
+		return fmt.Sprintf("命令执行失败: %v\n输出:\n%s", err, string(output)), err
 	}
 	if strings.TrimSpace(string(output)) == "" {
-		return "命令执行成功（无输出）"
+		return "命令执行成功（无输出）", nil
 	}
-	return string(output)
+	return string(output), nil
 }
 
 // buildShellCommand 根据目标操作系统名称构造对应的 shell 子进程命令。

@@ -111,17 +111,17 @@ func lastAssistantContent(msgs []llm.Message) string {
 }
 
 // Execute 运行一次隔离的只读 Subagent 探索任务，并仅返回最终结论给主 Agent。
-func (t *ExploreCodebaseTool) Execute(ctx context.Context, argsJSON string) string {
+func (t *ExploreCodebaseTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Question  string `json:"question"`
 		FocusPath string `json:"focus_path"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf("错误: 参数解析失败: %v", err)
+		return "", fmt.Errorf("错误: 参数解析失败: %w", err)
 	}
 	question := strings.TrimSpace(args.Question)
 	if question == "" {
-		return "错误: question 不能为空"
+		return "", errors.New("错误: question 不能为空")
 	}
 
 	timeout := t.timeout
@@ -137,19 +137,24 @@ func (t *ExploreCodebaseTool) Execute(ctx context.Context, argsJSON string) stri
 	}
 
 	sub := t.newReadOnlyAgent()
-	if err := sub.RunTurn(subCtx, prompt); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Sprintf("错误: 子 Agent 探索超时（超过 %s）", timeout)
+	runErr := sub.RunTurn(subCtx, prompt)
+	if runErr != nil && !errors.Is(runErr, ErrMaxStepsReached) {
+		if errors.Is(runErr, context.DeadlineExceeded) {
+			return "", fmt.Errorf("错误: 子 Agent 探索超时（超过 %s）", timeout)
 		}
-		if errors.Is(err, context.Canceled) {
-			return "错误: 子 Agent 探索已取消"
+		if errors.Is(runErr, context.Canceled) {
+			return "", errors.New("错误: 子 Agent 探索已取消")
 		}
-		return fmt.Sprintf("错误: 子 Agent 执行失败: %v", err)
+		return "", fmt.Errorf("错误: 子 Agent 执行失败: %w", runErr)
 	}
 
 	result := lastAssistantContent(sub.messages)
 	if result == "" {
-		return "子 Agent 未产出有效结论（可能已达到最大步数限制）。"
+		msg := "子 Agent 未产出有效结论（可能已达到最大步数限制）。"
+		if errors.Is(runErr, ErrMaxStepsReached) {
+			return msg, ErrMaxStepsReached
+		}
+		return msg, nil
 	}
-	return result
+	return result, nil
 }

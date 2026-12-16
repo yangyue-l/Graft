@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yangyue-l/Graft/internal/env"
 	"github.com/yangyue-l/Graft/internal/store"
 )
 
@@ -71,7 +72,7 @@ func run() int {
 	outputPath := flag.String("output", "", "可选：将 Markdown 评测报告写入指定文件")
 	flag.Parse()
 
-	loadDotEnvIfUnset(".env")
+	env.LoadIfUnset(".env")
 	if os.Getenv("GRAFT_API_KEY") == "" {
 		fmt.Fprintln(os.Stderr, "错误: GRAFT_API_KEY 为空，请先在 .env 或环境变量中配置")
 		return 1
@@ -523,27 +524,4 @@ func compactSnippet(s string, maxRunes int) string {
 		return s
 	}
 	return string(runes[:maxRunes]) + "..."
-}
-
-// loadDotEnvIfUnset 从 .env 读取配置，仅填充当前进程尚未设置的环境变量。
-func loadDotEnvIfUnset(path string) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		val = strings.Trim(strings.TrimSpace(val), `"'`)
-		if os.Getenv(key) == "" {
-			_ = os.Setenv(key, val)
-		}
-	}
 }

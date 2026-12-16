@@ -76,18 +76,19 @@ type delayReadTool struct {
 	name   string
 	delay  time.Duration
 	output string
+	err    error
 }
 
 func (d delayReadTool) Name() string        { return d.name }
 func (d delayReadTool) Description() string { return "测试用只读延迟工具" }
 func (d delayReadTool) Parameters() any     { return map[string]any{"type": "object"} }
 func (d delayReadTool) NeedsConfirm() bool  { return false }
-func (d delayReadTool) Execute(ctx context.Context, _ string) string {
+func (d delayReadTool) Execute(ctx context.Context, _ string) (string, error) {
 	select {
 	case <-ctx.Done():
-		return "canceled"
+		return "", ctx.Err()
 	case <-time.After(d.delay):
-		return d.output
+		return d.output, d.err
 	}
 }
 
@@ -189,7 +190,7 @@ func (c confirmMockTool) Name() string                               { return c.
 func (c confirmMockTool) Description() string                        { return "测试用高危工具" }
 func (c confirmMockTool) Parameters() any                            { return map[string]any{"type": "object"} }
 func (c confirmMockTool) NeedsConfirm() bool                         { return true }
-func (c confirmMockTool) Execute(_ context.Context, _ string) string { return c.output }
+func (c confirmMockTool) Execute(_ context.Context, _ string) (string, error) { return c.output, nil }
 
 // TestAgentConfirmAutoApprovePerTool 验证选择 ConfirmAlways 后仅对该工具自动放行，其他高危工具仍需确认
 func TestAgentConfirmAutoApprovePerTool(t *testing.T) {
@@ -359,8 +360,9 @@ func TestAgentSetMaxSteps(t *testing.T) {
 	ag.SetMaxSteps(0)  // 非法值应被忽略
 	ag.SetMaxSteps(-5) // 非法值应被忽略
 
-	if err := ag.RunTurn(context.Background(), "循环测试"); err != nil {
-		t.Fatalf("RunTurn 不应报错: %v", err)
+	err := ag.RunTurn(context.Background(), "循环测试")
+	if !errors.Is(err, ErrMaxStepsReached) {
+		t.Fatalf("达到最大步数时应返回 ErrMaxStepsReached，got=%v", err)
 	}
 	if provider.idx != 2 {
 		t.Fatalf("应精确受限于 maxSteps=2，实际调用 LLM %d 次", provider.idx)
@@ -400,35 +402,64 @@ func TestAgentSetAutoApproveAll(t *testing.T) {
 	}
 }
 
-// TestIsToolErrorResult 验证各类工具错误返回与正常输出/空搜索结果的准确区分。
-func TestIsToolErrorResult(t *testing.T) {
-	tests := []struct {
-		name   string
-		result string
-		want   bool
-	}{
-		{name: "通用错误前缀", result: "错误: 探索超时", want: true},
-		{name: "未知工具", result: "未知工具: foo", want: true},
-		{name: "用户拒绝", result: "用户拒绝了本次操作", want: true},
-		{name: "参数解析失败", result: "参数解析失败: unexpected EOF", want: true},
-		{name: "读取文件失败", result: "读取文件失败: file does not exist", want: true},
-		{name: "命令执行失败含多行输出", result: "命令执行失败: exit status 1\n输出:\nFAIL", want: true},
-		{name: "路径越界", result: "拒绝访问工作区外的路径: ../secret", want: true},
-		{name: "edit未匹配", result: "未找到匹配的 old_text，请先 read_file 确认文件最新内容", want: true},
-		{name: "MCP调用失败", result: "MCP 工具 mcp_demo_echo 调用失败: EOF", want: true},
-		{name: "技能未找到", result: `未找到技能 "missing"，可用技能: a, b`, want: true},
-		{name: "正常输出", result: "命令执行成功（无输出）", want: false},
-		{name: "glob正常空结果", result: "未找到匹配的文件", want: false},
-		{name: "grep正常空结果", result: "未找到匹配的内容", want: false},
-		{name: "文件内容正文含错误字样不误判", result: "1: package main\n2: // 错误: 注释示例\n", want: false},
-		{name: "空字符串", result: "", want: false},
+// TestAgentToolTraceErrorRecording 验证 Agent 直接依据 Tool.Execute 返回的 error 与用户拒绝状态准确记录 tool_traces.is_error。
+func TestAgentToolTraceErrorRecording(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "graft.db"))
+	if err != nil {
+		t.Fatalf("store.Open 失败: %v", err)
+	}
+	defer st.Close()
+
+	const sid = "sess-trace-err"
+	if err := st.CreateSession(sid, "", "mock-model"); err != nil {
+		t.Fatalf("CreateSession 失败: %v", err)
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isToolErrorResult(tc.result); got != tc.want {
-				t.Fatalf("isToolErrorResult(%q) = %v, want %v", tc.result, got, tc.want)
-			}
-		})
+	reg := tools.NewRegistry()
+	reg.Register(delayReadTool{name: "ok_empty", output: "未找到匹配的文件"})
+	reg.Register(delayReadTool{name: "fail_tool", err: errors.New("参数不合法")})
+	reg.Register(confirmMockTool{name: "deny_tool", output: "should not run"})
+
+	provider := &mockProvider{
+		replies: []mockReply{
+			{
+				msg: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{ID: "c1", Type: "function", Function: llm.ToolCallFunction{Name: "ok_empty", Arguments: "{}"}},
+						{ID: "c2", Type: "function", Function: llm.ToolCallFunction{Name: "fail_tool", Arguments: "{}"}},
+						{ID: "c3", Type: "function", Function: llm.ToolCallFunction{Name: "deny_tool", Arguments: "{}"}},
+						{ID: "c4", Type: "function", Function: llm.ToolCallFunction{Name: "unknown_tool", Arguments: "{}"}},
+					},
+				},
+			},
+			{
+				msg: llm.Message{Role: "assistant", Content: "完成"},
+			},
+		},
+	}
+
+	ag := New(provider, reg, &mockUI{confirmResult: ui.ConfirmDeny})
+	ag.SetStore(st, sid)
+
+	if err := ag.RunTurn(context.Background(), "测试错误追踪"); err != nil {
+		t.Fatalf("RunTurn 失败: %v", err)
+	}
+
+	stats, err := st.GetToolStats(sid)
+	if err != nil {
+		t.Fatalf("GetToolStats 失败: %v", err)
+	}
+	errByTool := make(map[string]int, len(stats))
+	for _, s := range stats {
+		errByTool[s.ToolName] = s.ErrorCount
+	}
+	if errByTool["ok_empty"] != 0 {
+		t.Fatalf("正常空结果不应记为错误，got=%d", errByTool["ok_empty"])
+	}
+	for _, name := range []string{"fail_tool", "deny_tool", "unknown_tool"} {
+		if errByTool[name] != 1 {
+			t.Fatalf("工具 %s 应记录 1 次错误，got=%d (all=%+v)", name, errByTool[name], stats)
+		}
 	}
 }

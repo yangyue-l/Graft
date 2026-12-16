@@ -102,22 +102,24 @@ func TestLoadSkillTool_Execute(t *testing.T) {
 	}
 
 	// 正常加载
-	res := tool.Execute(context.Background(), `{"name":"go-test"}`)
+	res, err := tool.Execute(context.Background(), `{"name":"go-test"}`)
+	if err != nil {
+		t.Fatalf("unexpected load_skill error: %v", err)
+	}
 	if !strings.Contains(res, "# Skill: go-test") || !strings.Contains(res, "table-driven tests") {
 		t.Fatalf("unexpected load_skill result: %q", res)
 	}
 
-	// 技能不存在：应列出可用技能
-	res = tool.Execute(context.Background(), `{"name":"unknown"}`)
-	if !strings.Contains(res, "未找到技能") || !strings.Contains(res, "go-test") {
-		t.Fatalf("expected available skill list in error, got: %q", res)
+	// 技能不存在：应返回错误并列出可用技能
+	if _, err := tool.Execute(context.Background(), `{"name":"unknown"}`); err == nil || !strings.Contains(err.Error(), "未找到技能") || !strings.Contains(err.Error(), "go-test") {
+		t.Fatalf("expected available skill list in error, got: %v", err)
 	}
 
 	// 参数非法或为空
-	if res := tool.Execute(context.Background(), `{bad`); !strings.Contains(res, "参数解析失败") {
-		t.Fatalf("expected parse error, got: %q", res)
+	if _, err := tool.Execute(context.Background(), `{bad`); err == nil || !strings.Contains(err.Error(), "参数解析失败") {
+		t.Fatalf("expected parse error, got: %v", err)
 	}
-	if res := tool.Execute(context.Background(), `{"name":"  "}`); !strings.Contains(res, "不能为空") {
-		t.Fatalf("expected empty name error, got: %q", res)
+	if _, err := tool.Execute(context.Background(), `{"name":"  "}`); err == nil || !strings.Contains(err.Error(), "不能为空") {
+		t.Fatalf("expected empty name error, got: %v", err)
 	}
 }

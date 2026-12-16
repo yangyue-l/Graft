@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/yangyue-l/Graft/internal/llm"
 )
@@ -12,7 +13,7 @@ type Tool interface {
 	Description() string
 	Parameters() any
 	NeedsConfirm() bool
-	Execute(ctx context.Context, argsJSON string) string
+	Execute(ctx context.Context, argsJSON string) (string, error)
 }
 
 // Registry 负责管理所有已注册的工具，替代原来硬编码的 switch 分发
@@ -102,12 +103,17 @@ func (r *Registry) Preview(name, argsJSON string) string {
 	return ""
 }
 
-// Execute 根据工具名分发执行，并统一对超长输出做截断保护
-func (r *Registry) Execute(ctx context.Context, name, argsJSON string) string {
+// Execute 根据工具名分发执行，并统一对超长输出做截断保护。
+// 当工具返回 err != nil 且输出为空时，自动使用 err.Error() 作为喂回模型的文本。
+func (r *Registry) Execute(ctx context.Context, name, argsJSON string) (string, error) {
 	t, exist := r.tools[name]
 	if !exist {
-		return "未知工具: " + name
+		err := fmt.Errorf("未知工具: %s", name)
+		return err.Error(), err
 	}
-	result := t.Execute(ctx, argsJSON)
-	return truncateOutput(result, 12000)
+	result, err := t.Execute(ctx, argsJSON)
+	if err != nil && result == "" {
+		result = err.Error()
+	}
+	return truncateOutput(result, 12000), err
 }

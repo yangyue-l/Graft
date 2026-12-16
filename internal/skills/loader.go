@@ -182,20 +182,20 @@ func (t LoadSkillTool) Parameters() any {
 func (t LoadSkillTool) NeedsConfirm() bool { return false }
 
 // Execute 根据传入的技能名称返回完整的技能 Markdown 指令。
-func (t LoadSkillTool) Execute(_ context.Context, argsJSON string) string {
+func (t LoadSkillTool) Execute(_ context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return "参数解析失败: " + err.Error()
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	name := strings.TrimSpace(args.Name)
 	if name == "" {
-		return "参数 name 不能为空"
+		return "", errors.New("参数 name 不能为空")
 	}
 	skill, ok := t.Catalog.Get(name)
 	if !ok {
-		return fmt.Sprintf("未找到技能 %q，可用技能: %s", name, strings.Join(t.Catalog.Names(), ", "))
+		return "", fmt.Errorf("未找到技能 %q，可用技能: %s", name, strings.Join(t.Catalog.Names(), ", "))
 	}
-	return fmt.Sprintf("# Skill: %s\n\n%s", skill.Name, skill.Body)
+	return fmt.Sprintf("# Skill: %s\n\n%s", skill.Name, skill.Body), nil
 }

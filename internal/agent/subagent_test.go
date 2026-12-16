@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,7 +209,10 @@ func TestExploreCodebaseBlocksWriteTools(t *testing.T) {
 	}
 
 	tool := NewExploreCodebaseTool(subProvider)
-	got := tool.Execute(context.Background(), `{"question":"尝试写文件"}`)
+	got, err := tool.Execute(context.Background(), `{"question":"尝试写文件"}`)
+	if err != nil {
+		t.Fatalf("Execute 不应报错: %v", err)
+	}
 	if !strings.Contains(got, "仅完成只读检查") {
 		t.Fatalf("返回结果不符合预期: %q", got)
 	}
@@ -246,7 +250,10 @@ func TestExploreCodebaseMaxStepsLimit(t *testing.T) {
 		maxSteps: 2,
 		timeout:  5 * time.Second,
 	}
-	got := tool.Execute(context.Background(), `{"question":"无限探索"}`)
+	got, err := tool.Execute(context.Background(), `{"question":"无限探索"}`)
+	if !errors.Is(err, ErrMaxStepsReached) {
+		t.Fatalf("无结论达到 maxSteps 时应返回 ErrMaxStepsReached，got=%v", err)
+	}
 	if subProvider.idx != 2 {
 		t.Fatalf("达到 maxSteps=2 后应立即停止，实际调用次数=%d", subProvider.idx)
 	}
@@ -263,9 +270,9 @@ func TestExploreCodebaseTimeoutAndParentCancel(t *testing.T) {
 			maxSteps: 2,
 			timeout:  40 * time.Millisecond,
 		}
-		got := tool.Execute(context.Background(), `{"question":"慢查询"}`)
-		if !strings.Contains(got, "探索超时") {
-			t.Fatalf("超时时应返回超时提示，got=%q", got)
+		_, err := tool.Execute(context.Background(), `{"question":"慢查询"}`)
+		if err == nil || !strings.Contains(err.Error(), "探索超时") {
+			t.Fatalf("超时时应返回超时错误，got=%v", err)
 		}
 	})
 
@@ -278,9 +285,9 @@ func TestExploreCodebaseTimeoutAndParentCancel(t *testing.T) {
 			maxSteps: 2,
 			timeout:  5 * time.Second,
 		}
-		got := tool.Execute(ctx, `{"question":"被中断的查询"}`)
-		if got != "错误: 子 Agent 探索已取消" {
-			t.Fatalf("父 ctx 取消时应返回已取消提示，got=%q", got)
+		_, err := tool.Execute(ctx, `{"question":"被中断的查询"}`)
+		if err == nil || err.Error() != "错误: 子 Agent 探索已取消" {
+			t.Fatalf("父 ctx 取消时应返回已取消错误，got=%v", err)
 		}
 	})
 }
@@ -289,10 +296,10 @@ func TestExploreCodebaseTimeoutAndParentCancel(t *testing.T) {
 func TestExploreCodebaseInvalidArgs(t *testing.T) {
 	tool := NewExploreCodebaseTool(&recordingProvider{})
 
-	if got := tool.Execute(context.Background(), `{bad json`); !strings.HasPrefix(got, "错误: 参数解析失败") {
-		t.Fatalf("非法 JSON 应返回参数解析错误，got=%q", got)
+	if _, err := tool.Execute(context.Background(), `{bad json`); err == nil || !strings.HasPrefix(err.Error(), "错误: 参数解析失败") {
+		t.Fatalf("非法 JSON 应返回参数解析错误，got=%v", err)
 	}
-	if got := tool.Execute(context.Background(), `{"question":"   "}`); got != "错误: question 不能为空" {
-		t.Fatalf("空 question 应返回错误，got=%q", got)
+	if _, err := tool.Execute(context.Background(), `{"question":"   "}`); err == nil || err.Error() != "错误: question 不能为空" {
+		t.Fatalf("空 question 应返回错误，got=%v", err)
 	}
 }

@@ -72,13 +72,14 @@ func (a *ToolAdapter) NeedsConfirm() bool {
 	return true
 }
 
-// Execute 将工具调用转发给关联的 MCP Client，并将错误转为可读文本返回。
-func (a *ToolAdapter) Execute(ctx context.Context, argsJSON string) string {
+// Execute 将工具调用转发给关联的 MCP Client，并将错误转为可读文本与 error 一并返回。
+func (a *ToolAdapter) Execute(ctx context.Context, argsJSON string) (string, error) {
 	data, err := a.client.CallTool(ctx, a.tool.Name, json.RawMessage(argsJSON))
 	if err != nil {
-		return fmt.Sprintf("MCP 工具 %s 调用失败: %v", a.Name(), err)
+		msg := fmt.Sprintf("MCP 工具 %s 调用失败: %v", a.Name(), err)
+		return msg, err
 	}
-	return data
+	return data, nil
 }
 
 // RegisterClientTools 拉取指定 MCP Client 的工具并按确定性顺序注册到 Registry。
@@ -127,14 +128,24 @@ func StartAll(ctx context.Context, cfg *Config, registry *tools.Registry) (*Mana
 			continue
 		}
 		if err := client.Initialize(ctx); err != nil {
+			stderr := client.StderrOutput()
 			_ = client.Close()
-			errs = append(errs, fmt.Errorf("初始化 MCP[%s] 失败: %w", name, err))
+			if stderr != "" && !strings.Contains(err.Error(), stderr) {
+				errs = append(errs, fmt.Errorf("初始化 MCP[%s] 失败: %w (stderr: %s)", name, err, stderr))
+			} else {
+				errs = append(errs, fmt.Errorf("初始化 MCP[%s] 失败: %w", name, err))
+			}
 			continue
 		}
 		count, err := RegisterClientTools(ctx, name, client, registry)
 		if err != nil {
+			stderr := client.StderrOutput()
 			_ = client.Close()
-			errs = append(errs, fmt.Errorf("加载 MCP[%s] 工具失败: %w", name, err))
+			if stderr != "" && !strings.Contains(err.Error(), stderr) {
+				errs = append(errs, fmt.Errorf("加载 MCP[%s] 工具失败: %w (stderr: %s)", name, err, stderr))
+			} else {
+				errs = append(errs, fmt.Errorf("加载 MCP[%s] 工具失败: %w", name, err))
+			}
 			continue
 		}
 		m.clients = append(m.clients, client)

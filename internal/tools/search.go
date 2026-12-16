@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -33,20 +34,20 @@ func (GlobTool) Parameters() any {
 	}
 }
 
-func (GlobTool) Execute(ctx context.Context, argsJSON string) string {
+func (GlobTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Pattern string `json:"pattern"`
 		Path    string `json:"path"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf("参数解析失败: %v", err)
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	if args.Pattern == "" {
-		return "pattern 不能为空"
+		return "", errors.New("pattern 不能为空")
 	}
 	root, err := safePath(args.Path)
 	if err != nil {
-		return err.Error()
+		return "", err
 	}
 
 	var matches []string
@@ -83,13 +84,13 @@ func (GlobTool) Execute(ctx context.Context, argsJSON string) string {
 		return nil
 	})
 	if err != nil {
-		return fmt.Sprintf("搜索目录失败: %v", err)
+		return "", fmt.Errorf("搜索目录失败: %w", err)
 	}
 
 	if len(matches) == 0 {
-		return "未找到匹配的文件"
+		return "未找到匹配的文件", nil
 	}
-	return strings.Join(matches, "\n")
+	return strings.Join(matches, "\n"), nil
 }
 
 // GrepTool 在工作区文件内容中搜索关键字
@@ -115,20 +116,20 @@ func (GrepTool) Parameters() any {
 	}
 }
 
-func (GrepTool) Execute(ctx context.Context, argsJSON string) string {
+func (GrepTool) Execute(ctx context.Context, argsJSON string) (string, error) {
 	var args struct {
 		Query string `json:"query"`
 		Path  string `json:"path"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf("参数解析失败: %v", err)
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	if args.Query == "" {
-		return "query 不能为空"
+		return "", errors.New("query 不能为空")
 	}
 	root, err := safePath(args.Path)
 	if err != nil {
-		return err.Error()
+		return "", err
 	}
 
 	var matches []string
@@ -180,11 +181,11 @@ func (GrepTool) Execute(ctx context.Context, argsJSON string) string {
 		return nil
 	})
 	if err != nil {
-		return fmt.Sprintf("搜索目录失败: %v", err)
+		return "", fmt.Errorf("搜索目录失败: %w", err)
 	}
 
 	if len(matches) == 0 {
-		return "未找到匹配的内容"
+		return "未找到匹配的内容", nil
 	}
-	return strings.Join(matches, "\n")
+	return strings.Join(matches, "\n"), nil
 }

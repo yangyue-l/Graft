@@ -1,12 +1,13 @@
-package main
+package env
 
 import (
 	"os"
 	"strings"
 )
 
-// loadDotEnv 读取 .env 文件里的 KEY=VALUE 并注入当前进程环境变量
-func loadDotEnv(path string) {
+// LoadIfUnset 从 .env 文件读取 KEY=VALUE 并填充当前进程中尚未设置的环境变量。
+// 外部已导出的环境变量优先级高于 .env，文件不存在时静默忽略。
+func LoadIfUnset(path string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -21,7 +22,12 @@ func loadDotEnv(path string) {
 			continue
 		}
 		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
 		val = strings.Trim(strings.TrimSpace(val), `"'`)
-		_ = os.Setenv(key, val)
+		if os.Getenv(key) == "" {
+			_ = os.Setenv(key, val)
+		}
 	}
 }
