@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -39,7 +40,7 @@ func (RunCommandTool) Execute(ctx context.Context, argsJSON string) string {
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "powershell", "-NoProfile", "-Command", args.Command)
+	cmd := buildShellCommand(cmdCtx, runtime.GOOS, args.Command)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Sprintf("命令执行失败: %v\n输出:\n%s", err, string(output))
@@ -48,4 +49,13 @@ func (RunCommandTool) Execute(ctx context.Context, argsJSON string) string {
 		return "命令执行成功（无输出）"
 	}
 	return string(output)
+}
+
+// buildShellCommand 根据目标操作系统名称构造对应的 shell 子进程命令。
+// Windows 使用 powershell，其余平台（macOS / Linux 等）使用 sh -c。
+func buildShellCommand(ctx context.Context, goos, command string) *exec.Cmd {
+	if goos == "windows" {
+		return exec.CommandContext(ctx, "powershell", "-NoProfile", "-Command", command)
+	}
+	return exec.CommandContext(ctx, "sh", "-c", command)
 }

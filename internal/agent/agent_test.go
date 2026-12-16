@@ -324,3 +324,111 @@ func TestAgentPersistenceResumeAndCompact(t *testing.T) {
 		t.Fatalf("压缩后活跃消息应为 2 条 (system+summary)，got=%d", len(activeAfterCompact))
 	}
 }
+
+// TestAgentSetMaxSteps 验证 SetMaxSteps 对正数生效、忽略非正数，并实际控制循环上限。
+func TestAgentSetMaxSteps(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(delayReadTool{name: "ping", output: "pong"})
+
+	provider := &mockProvider{
+		replies: []mockReply{
+			{
+				msg: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{ID: "c1", Type: "function", Function: llm.ToolCallFunction{Name: "ping", Arguments: "{}"}},
+					},
+				},
+			},
+			{
+				msg: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{ID: "c2", Type: "function", Function: llm.ToolCallFunction{Name: "ping", Arguments: "{}"}},
+					},
+				},
+			},
+			{
+				msg: llm.Message{Role: "assistant", Content: "不应执行到第 3 步"},
+			},
+		},
+	}
+
+	ag := New(provider, reg, &mockUI{})
+	ag.SetMaxSteps(2)
+	ag.SetMaxSteps(0)  // 非法值应被忽略
+	ag.SetMaxSteps(-5) // 非法值应被忽略
+
+	if err := ag.RunTurn(context.Background(), "循环测试"); err != nil {
+		t.Fatalf("RunTurn 不应报错: %v", err)
+	}
+	if provider.idx != 2 {
+		t.Fatalf("应精确受限于 maxSteps=2，实际调用 LLM %d 次", provider.idx)
+	}
+}
+
+// TestAgentSetAutoApproveAll 验证全局自动放行开启后，高危工具执行无需触发交互式确认。
+func TestAgentSetAutoApproveAll(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(confirmMockTool{name: "danger_op", output: "ok"})
+
+	provider := &mockProvider{
+		replies: []mockReply{
+			{
+				msg: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{ID: "c1", Type: "function", Function: llm.ToolCallFunction{Name: "danger_op", Arguments: `{}`}},
+					},
+				},
+			},
+			{
+				msg: llm.Message{Role: "assistant", Content: "已完成高危操作"},
+			},
+		},
+	}
+	fakeUI := &mockUI{confirmResult: ui.ConfirmDeny}
+
+	ag := New(provider, reg, fakeUI)
+	ag.SetAutoApproveAll(true)
+
+	if err := ag.RunTurn(context.Background(), "自动放行测试"); err != nil {
+		t.Fatalf("RunTurn 失败: %v", err)
+	}
+	if fakeUI.confirmCalls != 0 {
+		t.Fatalf("开启 autoApproveAll 后不应调用 ui.Confirm，实际调用 %d 次", fakeUI.confirmCalls)
+	}
+}
+
+// TestIsToolErrorResult 验证各类工具错误返回与正常输出/空搜索结果的准确区分。
+func TestIsToolErrorResult(t *testing.T) {
+	tests := []struct {
+		name   string
+		result string
+		want   bool
+	}{
+		{name: "通用错误前缀", result: "错误: 探索超时", want: true},
+		{name: "未知工具", result: "未知工具: foo", want: true},
+		{name: "用户拒绝", result: "用户拒绝了本次操作", want: true},
+		{name: "参数解析失败", result: "参数解析失败: unexpected EOF", want: true},
+		{name: "读取文件失败", result: "读取文件失败: file does not exist", want: true},
+		{name: "命令执行失败含多行输出", result: "命令执行失败: exit status 1\n输出:\nFAIL", want: true},
+		{name: "路径越界", result: "拒绝访问工作区外的路径: ../secret", want: true},
+		{name: "edit未匹配", result: "未找到匹配的 old_text，请先 read_file 确认文件最新内容", want: true},
+		{name: "MCP调用失败", result: "MCP 工具 mcp_demo_echo 调用失败: EOF", want: true},
+		{name: "技能未找到", result: `未找到技能 "missing"，可用技能: a, b`, want: true},
+		{name: "正常输出", result: "命令执行成功（无输出）", want: false},
+		{name: "glob正常空结果", result: "未找到匹配的文件", want: false},
+		{name: "grep正常空结果", result: "未找到匹配的内容", want: false},
+		{name: "文件内容正文含错误字样不误判", result: "1: package main\n2: // 错误: 注释示例\n", want: false},
+		{name: "空字符串", result: "", want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isToolErrorResult(tc.result); got != tc.want {
+				t.Fatalf("isToolErrorResult(%q) = %v, want %v", tc.result, got, tc.want)
+			}
+		})
+	}
+}

@@ -32,6 +32,7 @@ type Agent struct {
 	lastPromptTokens int
 	compactThreshold int
 	autoApprove      map[string]bool // 当前会话内用户选择 "a" 自动放行的工具名
+	autoApproveAll   bool            // 非交互模式（--auto-approve）下全局自动放行所有高危工具
 	store            *store.Store    // 可选持久化存储；为 nil 时纯内存运行（兼容单测）
 	sessionID        string          // 当前绑定的会话 ID
 }
@@ -54,6 +55,18 @@ func New(provider llm.Provider, registry *tools.Registry, u ui.UI) *Agent {
 // TotalUsage 返回当前会话累计的 Token 消耗
 func (a *Agent) TotalUsage() llm.Usage {
 	return a.totalUsage
+}
+
+// SetMaxSteps 设置单轮对话允许的最大推理与工具调用步数（仅当 n > 0 时生效）。
+func (a *Agent) SetMaxSteps(n int) {
+	if n > 0 {
+		a.maxSteps = n
+	}
+}
+
+// SetAutoApproveAll 开关全局自动放行模式；开启后高危工具将跳过交互式确认。
+func (a *Agent) SetAutoApproveAll(enabled bool) {
+	a.autoApproveAll = enabled
 }
 
 // SetStore 为新会话绑定持久化存储，并将初始 System Prompt 写入数据库。
@@ -227,7 +240,7 @@ func (a *Agent) confirmTool(tc llm.ToolCall) bool {
 		a.ui.PrintInfo(diff)
 	}
 
-	if a.autoApprove[tc.Function.Name] {
+	if a.autoApproveAll || a.autoApprove[tc.Function.Name] {
 		a.ui.PrintInfo(fmt.Sprintf("[自动授权] 已自动允许执行 %s", tc.Function.Name))
 		return true
 	}
@@ -296,21 +309,51 @@ func (a *Agent) recordToolTrace(tc llm.ToolCall, result string, duration time.Du
 	if a.store == nil || a.sessionID == "" {
 		return
 	}
-	isErr := strings.HasPrefix(result, "错误:") ||
-		strings.HasPrefix(result, "工具执行出错") ||
-		strings.HasPrefix(result, "未知工具") ||
-		result == "用户拒绝了本次操作"
 	trace := store.ToolTrace{
 		SessionID:     a.sessionID,
 		ToolName:      tc.Function.Name,
 		ArgsJSON:      tc.Function.Arguments,
 		ResultPreview: truncateRunes(result, maxTracePreviewRunes),
 		DurationMs:    duration.Milliseconds(),
-		IsError:       isErr,
+		IsError:       isToolErrorResult(result),
 	}
 	if err := a.store.RecordToolTrace(trace); err != nil {
 		a.ui.PrintError(fmt.Errorf("记录工具调用轨迹失败: %w", err))
 	}
+}
+
+// isToolErrorResult 根据工具返回文本的首行判断本次调用是否失败。
+// 注意保留 glob/grep 正常空结果（如“未找到匹配的文件/内容”）不被误判为错误。
+func isToolErrorResult(result string) bool {
+	firstLine, _, _ := strings.Cut(strings.TrimSpace(result), "\n")
+	if firstLine == "" {
+		return false
+	}
+
+	errorPrefixes := []string{
+		"错误:",
+		"工具执行出错",
+		"未知工具",
+		"用户拒绝了本次操作",
+		"参数解析失败:",
+		"解析路径参数失败:",
+		"拒绝访问工作区外的路径:",
+		"读取文件失败:",
+		"写入文件失败:",
+		"读取目录失败:",
+		"创建父目录失败:",
+		"备份文件快照失败:",
+		"搜索目录失败:",
+		"命令执行失败:",
+		"未找到匹配的 old_text",
+		"未找到技能 ",
+	}
+	for _, prefix := range errorPrefixes {
+		if strings.HasPrefix(firstLine, prefix) {
+			return true
+		}
+	}
+	return strings.HasPrefix(firstLine, "MCP 工具 ") && strings.Contains(firstLine, "调用失败:")
 }
 
 // truncateRunes 按 Unicode 字符数（而非字节数）安全截断字符串，避免截断中文导致乱码。

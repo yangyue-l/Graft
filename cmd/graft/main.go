@@ -24,10 +24,19 @@ const (
 	defaultDBPath    = ".graft/graft.db"
 	defaultMCPConfig = ".graft/mcp.json"
 	defaultSkillsDir = ".graft/skills"
+	defaultMaxSteps  = 15
 )
 
 func main() {
+	os.Exit(run())
+}
+
+// run 执行 CLI 主流程并返回进程退出码，确保退出前所有 defer 资源正常释放。
+func run() int {
 	resumeID := flag.String("resume", "", "恢复指定 ID 的历史会话")
+	prompt := flag.String("p", "", "非交互模式：执行单次提示词后立即退出")
+	autoApprove := flag.Bool("auto-approve", false, "自动允许所有工具调用（仅建议在沙箱或自动化评测中使用）")
+	maxSteps := flag.Int("max-steps", defaultMaxSteps, "单轮最大工具调用步数")
 	flag.Parse()
 
 	loadDotEnv(".env")
@@ -35,7 +44,7 @@ func main() {
 	apiKey := os.Getenv("GRAFT_API_KEY")
 	if apiKey == "" {
 		fmt.Println("GRAFT_API_KEY 为空，请先在 .env 或环境变量中填写")
-		return
+		return 1
 	}
 
 	model := os.Getenv("GRAFT_MODEL")
@@ -70,11 +79,13 @@ func main() {
 
 	ag := agent.New(provider, registry, console)
 	ag.AppendSystemPrompt(skillPrompt)
+	ag.SetMaxSteps(*maxSteps)
+	ag.SetAutoApproveAll(*autoApprove)
 
 	st, err := store.Open(defaultDBPath)
 	if err != nil {
 		console.PrintError(err)
-		return
+		return 1
 	}
 	defer st.Close()
 
@@ -82,17 +93,28 @@ func main() {
 	if sessionID != "" {
 		if err := ag.RestoreSession(st, sessionID); err != nil {
 			console.PrintError(err)
-			return
+			return 1
 		}
 		console.PrintInfo("[Session] 已恢复会话: " + sessionID)
 	} else {
 		sessionID = newSessionID()
 		if err := st.CreateSession(sessionID, "", model); err != nil {
 			console.PrintError(err)
-			return
+			return 1
 		}
 		ag.SetStore(st, sessionID)
 		console.PrintInfo("[Session] 新建会话: " + sessionID)
+	}
+
+	if *prompt != "" {
+		err := runWithCancel(func(ctx context.Context) error {
+			return ag.RunTurn(ctx, *prompt)
+		})
+		if err != nil {
+			handleRunError(console, err)
+			return 1
+		}
+		return 0
 	}
 
 	for {
@@ -138,6 +160,7 @@ func main() {
 			return ag.RunTurn(ctx, input)
 		}))
 	}
+	return 0
 }
 
 // newSessionID 生成人类可读且不易碰撞的会话 ID，格式如 sess-20261215-091500-a3f1。
